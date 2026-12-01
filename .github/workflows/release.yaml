@@ -108,10 +108,8 @@ jobs:
         timeout-minutes: 30
         permissions:
             actions: write
-        concurrency:
-            group: site
-            queue: max
 
+        # Outside the site queue: the started run waits in it, and would wait for this job until it times out.
         steps:
             # This run fails when the started one does not succeed.
             - name: Start the deployment on main and wait for it

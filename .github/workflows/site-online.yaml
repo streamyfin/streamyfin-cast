@@ -20,6 +20,10 @@ jobs:
         environment:
             name: github-pages
             url: ${{ steps.deployment.outputs.page_url }}
+        # In the site queue, so the site branch is checked out after the publication before it, never older.
+        concurrency:
+            group: site
+            queue: max
 
         steps:
             - name: Check the branch
