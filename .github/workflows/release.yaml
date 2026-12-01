@@ -96,4 +96,35 @@ jobs:
         with:
             channel: release
             release-tag: ${{ github.ref_name }}
-            deploy: ${{ github.repository == 'streamyfin/streamyfin-cast' }}
+            # This run was started by a tag, so it cannot deploy Pages (see site-online.yaml): the job
+            # below puts the site online from main.
+            deploy: false
+
+    online:
+        name: Put the site online from main
+        if: ${{ github.repository == 'streamyfin/streamyfin-cast' }}
+        needs: [publish]
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            actions: write
+        concurrency:
+            group: site
+            queue: max
+
+        steps:
+            # This run fails when the started one does not succeed.
+            - name: Start the deployment on main and wait for it
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  run=$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/site-online.yaml/dispatches" \
+                      -H 'X-GitHub-Api-Version: 2026-03-10' -f ref=main --jq .workflow_run_id)
+                  [[ "$run" =~ ^[0-9]+$ ]]
+                  echo "Deployment run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+                  until [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)" = completed ]; do
+                      sleep 10
+                  done
+                  conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)
+                  echo "Deployment run: $conclusion"
+                  [ "$conclusion" = success ]

@@ -1,0 +1,54 @@
+name: Put the site branch online
+
+# Started from main by the Release workflow, which waits for it. A run started by a tag cannot deploy Pages:
+# GitHub accepts the deployment, reports success and keeps serving the previous one. A run started from a
+# branch is served, even on a commit that was deployed before.
+on:
+    workflow_dispatch:
+
+permissions: {}
+
+jobs:
+    pages:
+        name: Deploy and read back
+        if: ${{ github.repository == 'streamyfin/streamyfin-cast' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+
+        steps:
+            - name: Check the branch
+              run: '[[ "$GITHUB_REF" == refs/heads/main ]]'
+
+            - name: Checkout the scripts
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  sparse-checkout: scripts
+                  persist-credentials: false
+
+            # What is deployed and what is read back are the same checkout.
+            - name: Checkout the site branch
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: site
+                  path: site
+                  persist-credentials: false
+
+            - name: Upload the site
+              uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+              with:
+                  path: site
+
+            - name: Deploy
+              id: deployment
+              uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+            - name: Read the public address back
+              env:
+                  PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+              run: bash scripts/verify-served.sh "$PAGE_URL" site

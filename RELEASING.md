@@ -16,8 +16,10 @@ review. Its version is the first seven characters of the commit.
 2. The `Release` workflow checks the name of the tag, its signature and that the commit is in `main`. Then it
    tests, builds and makes `streamyfin-cast-X.Y.Z.zip`.
 3. It waits for the approval of an admin, in the `release` environment.
-4. Once approved, it creates the release with the zip, replaces `release/` by the content of the zip, and
-   reads the public address back. A release cannot be changed afterwards: its zip and its tag are locked.
+4. Once approved, it creates the release with the zip and replaces `release/` by the content of the zip.
+   Then it starts the `Put the site branch online` workflow from `main`, which publishes the branch and reads
+   the public address back, and waits for it: GitHub does not serve Pages deployed by a run started by a tag.
+   A release cannot be changed afterwards: its zip and its tag are locked.
 
 A TV takes the new version the next time the receiver starts.
 
