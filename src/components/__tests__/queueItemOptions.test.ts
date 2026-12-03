@@ -31,6 +31,11 @@ const forcedSubtitles: MediaStream = {
 };
 // An external file named without its language.
 const unlabeledSubtitles: MediaStream = { Codec: 'subrip', Type: 'Subtitle' };
+// Shares codec and title with the English subtitles, but not their language.
+const unlabeledEnglishTitle: MediaStream = {
+    ...unlabeledSubtitles,
+    DisplayTitle: fullSubtitles.DisplayTitle
+};
 const spanishSubtitles: MediaStream = {
     Codec: 'subrip',
     Language: 'spa',
@@ -151,6 +156,46 @@ describe('the item a queue moves to', () => {
                 audioStreamIndex: 1,
                 mediaSourceId: 'nextSource',
                 startPositionTicks: 838000000
+            }
+        ],
+        // Codec, place and title alone clear the threshold.
+        [
+            'never matches subtitles with no language to a language, even by title',
+            {
+                ...unlabeled,
+                mediaSource: {
+                    MediaStreams: indexed([french, unlabeledEnglishTitle])
+                }
+            },
+            keepBoth,
+            nextItem([french, fullSubtitles]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        [
+            'never matches subtitles in a language to subtitles with none, even by title',
+            previous,
+            keepBoth,
+            nextItem([french, english, unlabeledEnglishTitle]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        [
+            'keeps subtitles whose language the next file writes another way',
+            previous,
+            keepBoth,
+            nextItem([french, english, { ...fullSubtitles, Language: 'en' }]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000,
+                subtitleStreamIndex: 3
             }
         ],
         [

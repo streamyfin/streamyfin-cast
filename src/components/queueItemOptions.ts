@@ -34,7 +34,7 @@ function hasLanguage(stream: MediaStream): boolean {
  * @param picked - stream picked on the item before
  * @param stream - stream of the next item
  * @param samePlace - whether it comes at the same place among its type
- * @returns the score
+ * @returns the score, 0 for a subtitle with a language against one without
  */
 function scoreStream(
     type: StreamType,
@@ -44,6 +44,13 @@ function scoreStream(
 ): number {
     const sameLanguage =
         hasLanguage(picked) && picked.Language === stream.Language;
+
+    // A subtitle with a language never stands for one without, nor the
+    // reverse, whatever else they share.
+    if (type === 'Subtitle' && hasLanguage(picked) !== hasLanguage(stream)) {
+        return 0;
+    }
+
     let score = 0;
 
     if (picked.Codec === stream.Codec) {
