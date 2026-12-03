@@ -18,13 +18,77 @@ type StreamType = 'Audio' | 'Subtitle';
 // A stream must score this much to stand for the one picked before.
 const MATCH_THRESHOLD = 3;
 
+// ISO 639-2 gives these languages two codes and files use either: each
+// terminology code with its bibliographic one.
+const BIBLIOGRAPHIC_CODES = new Map([
+    ['bod', 'tib'],
+    ['ces', 'cze'],
+    ['cym', 'wel'],
+    ['deu', 'ger'],
+    ['ell', 'gre'],
+    ['eus', 'baq'],
+    ['fas', 'per'],
+    ['fra', 'fre'],
+    ['hye', 'arm'],
+    ['isl', 'ice'],
+    ['kat', 'geo'],
+    ['mkd', 'mac'],
+    ['mri', 'mao'],
+    ['msa', 'may'],
+    ['mya', 'bur'],
+    ['nld', 'dut'],
+    ['ron', 'rum'],
+    ['slk', 'slo'],
+    ['sqi', 'alb'],
+    ['zho', 'chi']
+]);
+
+/**
+ * Get the language of a stream, written one way.
+ * @param stream - the stream
+ * @returns its code in lower case, the bibliographic one of two, or undefined
+ * when it has none or an undetermined one
+ */
+function getLanguage(stream: MediaStream): string | undefined {
+    const language = stream.Language?.toLowerCase();
+
+    if (!language || language === 'und') {
+        return undefined;
+    }
+
+    return BIBLIOGRAPHIC_CODES.get(language) ?? language;
+}
+
 /**
  * Whether a stream says its language.
  * @param stream - the stream
  * @returns true when it has one, other than undetermined
  */
 function hasLanguage(stream: MediaStream): boolean {
-    return !!stream.Language && stream.Language !== 'und';
+    return getLanguage(stream) !== undefined;
+}
+
+/**
+ * Whether two streams are in the same language.
+ * @param picked - stream picked on the item before
+ * @param stream - stream of the next item
+ * @returns whether they are, or undefined when it cannot be told: either has
+ * no language, or one writes it in two letters and the other in three
+ */
+function isSameLanguage(
+    picked: MediaStream,
+    stream: MediaStream
+): boolean | undefined {
+    const pickedLanguage = getLanguage(picked);
+    const language = getLanguage(stream);
+
+    if (!pickedLanguage || !language) {
+        return undefined;
+    }
+
+    return pickedLanguage.length === language.length
+        ? pickedLanguage === language
+        : undefined;
 }
 
 /**
@@ -34,8 +98,8 @@ function hasLanguage(stream: MediaStream): boolean {
  * @param picked - stream picked on the item before
  * @param stream - stream of the next item
  * @param samePlace - whether it comes at the same place among its type
- * @returns the score, 0 for a subtitle with a language against one without,
- * or forced against full
+ * @returns the score, 0 for two languages, for a subtitle with a language
+ * against one without, or forced against full
  */
 function scoreStream(
     type: StreamType,
@@ -43,15 +107,16 @@ function scoreStream(
     stream: MediaStream,
     samePlace: boolean
 ): number {
-    const sameLanguage =
-        hasLanguage(picked) && picked.Language === stream.Language;
+    const sameLanguage = isSameLanguage(picked, stream);
 
-    // A subtitle with a language never stands for one without, nor forced
-    // subtitles for full ones, nor the reverse, whatever else they share.
+    // A stream in one language never stands for one in another. A subtitle
+    // with a language never stands for one without, nor forced subtitles for
+    // full ones, nor the reverse, whatever else they share.
     if (
-        type === 'Subtitle' &&
-        (hasLanguage(picked) !== hasLanguage(stream) ||
-            !!picked.IsForced !== !!stream.IsForced)
+        sameLanguage === false ||
+        (type === 'Subtitle' &&
+            (hasLanguage(picked) !== hasLanguage(stream) ||
+                !!picked.IsForced !== !!stream.IsForced))
     ) {
         return 0;
     }

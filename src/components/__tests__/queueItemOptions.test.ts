@@ -18,6 +18,11 @@ const english: MediaStream = {
     Language: 'eng',
     Type: 'Audio'
 };
+// Shares codec and title with the French audio, but not its language.
+const englishFrenchTitle: MediaStream = {
+    ...english,
+    DisplayTitle: french.DisplayTitle
+};
 const fullSubtitles: MediaStream = {
     Codec: 'subrip',
     DisplayTitle: 'English - SUBRIP',
@@ -112,6 +117,46 @@ describe('the item a queue moves to', () => {
                 mediaSourceId: 'nextSource',
                 startPositionTicks: 838000000,
                 subtitleStreamIndex: 4
+            }
+        ],
+        // Codec, place and title alone clear the threshold.
+        [
+            'never matches audio to another language, even by title',
+            previous,
+            keepBoth,
+            nextItem([english, englishFrenchTitle]),
+            { startPositionTicks: 838000000 }
+        ],
+        [
+            'never matches subtitles to another language, even by title',
+            previous,
+            keepBoth,
+            nextItem([french, english, { ...fullSubtitles, Language: 'spa' }]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        // The same language, under its other ISO 639-2 code, with nothing else
+        // in common.
+        [
+            'keeps audio whose language the next file writes another way',
+            previous,
+            keepBoth,
+            nextItem([
+                {
+                    ...french,
+                    Codec: 'ac3',
+                    DisplayTitle: 'Français',
+                    Language: 'fra'
+                },
+                english
+            ]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
             }
         ],
         [
