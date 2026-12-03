@@ -73,6 +73,13 @@ const unlabeled: PreviousItem = {
     mediaSource: { MediaStreams: indexed([french, unlabeledSubtitles]) },
     subtitleStreamIndex: 2
 };
+// English audio picked, its language written in two letters.
+const twoLetters: PreviousItem = {
+    audioStreamIndex: 1,
+    itemId: 'previous',
+    mediaSource: { MediaStreams: indexed([{ ...english, Language: 'en' }]) },
+    subtitleStreamIndex: null
+};
 const keepBoth: UserConfiguration = {
     RememberAudioSelections: true,
     RememberSubtitleSelections: true
@@ -155,6 +162,32 @@ describe('the item a queue moves to', () => {
             ]),
             {
                 audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        [
+            'never matches audio to another language written another way',
+            twoLetters,
+            keepBoth,
+            nextItem([{ ...french, DisplayTitle: english.DisplayTitle }]),
+            { startPositionTicks: 838000000 }
+        ],
+        [
+            'keeps audio whose language the next file writes in three letters',
+            twoLetters,
+            keepBoth,
+            nextItem([
+                french,
+                {
+                    ...english,
+                    Codec: 'ac3',
+                    DisplayTitle: 'English 5.1',
+                    Language: 'ENG'
+                }
+            ]),
+            {
+                audioStreamIndex: 2,
                 mediaSourceId: 'nextSource',
                 startPositionTicks: 838000000
             }
