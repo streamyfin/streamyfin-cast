@@ -72,10 +72,11 @@ function scoreStream(
     }
 
     // Subtitles also keep their kind, forced or for the hearing impaired,
-    // within one language. With no language on either side, the kind is all
-    // there is to match; a known language never matches an unknown one.
+    // within one language, or with no language on either side. The kind only
+    // ranks streams that share something else: it never makes a match alone.
     if (
         type === 'Subtitle' &&
+        score > 0 &&
         (sameLanguage || (!hasLanguage(picked) && !hasLanguage(stream)))
     ) {
         if (!!picked.IsForced === !!stream.IsForced) {

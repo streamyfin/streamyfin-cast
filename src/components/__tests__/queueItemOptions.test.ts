@@ -147,6 +147,23 @@ describe('the item a queue moves to', () => {
                 subtitleStreamIndex: 3
             }
         ],
+        // Both full and not for the hearing impaired, with no codec, place or
+        // title in common.
+        [
+            'never matches subtitles with no language on their kind alone',
+            unlabeled,
+            keepBoth,
+            nextItem([
+                french,
+                spanishSubtitles,
+                { ...unlabeledSubtitles, Codec: 'ass' }
+            ]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
         [
             'never matches subtitles with no language to another language',
             unlabeled,
