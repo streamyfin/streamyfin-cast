@@ -92,8 +92,10 @@ function isSameLanguage(
 }
 
 /**
- * Score how well a stream of the next item stands for the one picked before,
- * as Streamyfin's player on the phone and Jellyfin Web score it.
+ * Score how well a stream of the next item stands for the one picked before:
+ * 1 for the same codec, 1 for the same place, 2 for the same title and 3 for
+ * the same language. Subtitles of the same kind add 2, and 1 more when both or
+ * neither are for the hearing impaired, once they share something else.
  * @param type - type of the streams
  * @param picked - stream picked on the item before
  * @param stream - stream of the next item
