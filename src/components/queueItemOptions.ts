@@ -34,7 +34,8 @@ function hasLanguage(stream: MediaStream): boolean {
  * @param picked - stream picked on the item before
  * @param stream - stream of the next item
  * @param samePlace - whether it comes at the same place among its type
- * @returns the score, 0 for a subtitle with a language against one without
+ * @returns the score, 0 for a subtitle with a language against one without,
+ * or forced against full
  */
 function scoreStream(
     type: StreamType,
@@ -45,9 +46,13 @@ function scoreStream(
     const sameLanguage =
         hasLanguage(picked) && picked.Language === stream.Language;
 
-    // A subtitle with a language never stands for one without, nor the
-    // reverse, whatever else they share.
-    if (type === 'Subtitle' && hasLanguage(picked) !== hasLanguage(stream)) {
+    // A subtitle with a language never stands for one without, nor forced
+    // subtitles for full ones, nor the reverse, whatever else they share.
+    if (
+        type === 'Subtitle' &&
+        (hasLanguage(picked) !== hasLanguage(stream) ||
+            !!picked.IsForced !== !!stream.IsForced)
+    ) {
         return 0;
     }
 
@@ -71,17 +76,16 @@ function scoreStream(
         score += 3;
     }
 
-    // Subtitles also keep their kind, forced or for the hearing impaired,
-    // within one language, or with no language on either side. The kind only
-    // ranks streams that share something else: it never makes a match alone.
+    // Subtitles also keep their kind within one language, or with no language
+    // on either side: forced or full, as checked above, and for the hearing
+    // impaired or not. The kind only ranks streams that share something else:
+    // it never makes a match alone.
     if (
         type === 'Subtitle' &&
         score > 0 &&
         (sameLanguage || (!hasLanguage(picked) && !hasLanguage(stream)))
     ) {
-        if (!!picked.IsForced === !!stream.IsForced) {
-            score += 2;
-        }
+        score += 2;
 
         if (!!picked.IsHearingImpaired === !!stream.IsHearingImpaired) {
             score += 1;

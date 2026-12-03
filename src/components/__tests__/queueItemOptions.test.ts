@@ -115,6 +115,28 @@ describe('the item a queue moves to', () => {
             }
         ],
         [
+            'never matches full subtitles to forced ones',
+            previous,
+            keepBoth,
+            nextItem([french, english, forcedSubtitles]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        [
+            'never matches forced subtitles to full ones',
+            { ...previous, subtitleStreamIndex: 4 },
+            keepBoth,
+            nextItem([french, english, fullSubtitles]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        [
             'keeps subtitles turned off',
             { ...previous, subtitleStreamIndex: -1 },
             { RememberSubtitleSelections: true },
