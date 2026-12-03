@@ -125,7 +125,7 @@ function scoreStream(
 
     let score = 0;
 
-    if (picked.Codec === stream.Codec) {
+    if (picked.Codec && picked.Codec === stream.Codec) {
         score += 1;
     }
 

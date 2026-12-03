@@ -232,6 +232,22 @@ describe('the item a queue moves to', () => {
             }
         ],
         [
+            'never counts a missing codec as a shared one',
+            {
+                ...unlabeled,
+                mediaSource: {
+                    MediaStreams: indexed([french, { Type: 'Subtitle' }])
+                }
+            },
+            keepBoth,
+            nextItem([french, spanishSubtitles, { Type: 'Subtitle' }]),
+            {
+                audioStreamIndex: 1,
+                mediaSourceId: 'nextSource',
+                startPositionTicks: 838000000
+            }
+        ],
+        [
             'never matches subtitles with no language to another language',
             unlabeled,
             keepBoth,
