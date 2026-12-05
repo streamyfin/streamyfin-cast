@@ -4,7 +4,8 @@ import { PlaybackManager } from '../playbackManager';
 const mocks = vi.hoisted(() => ({
     connectionError: vi.fn(),
     getPlaybackInfo: vi.fn(),
-    playbackInfoError: vi.fn()
+    playbackInfoError: vi.fn(),
+    playBeforeDone: vi.fn()
 }));
 
 // vi.mock is hoisted above the imports. The real maincontroller starts the
@@ -25,7 +26,7 @@ vi.mock('../maincontroller', () => ({
     createMediaInformation: vi.fn(),
     getMaxBitrate: (): Promise<number> => Promise.resolve(8000000),
     getOptimalMediaSource: (): null => null,
-    onStopPlayerBeforePlaybackDone: vi.fn(),
+    onStopPlayerBeforePlaybackDone: mocks.playBeforeDone,
     showPlaybackInfoErrorMessage: mocks.playbackInfoError
 }));
 vi.mock('../documentManager', () => ({
@@ -60,4 +61,42 @@ test('a new load starts out not played', () => {
     PlaybackManager.resetPlaybackScope();
 
     expect(PlaybackManager.playbackState.hasPlayed).toBe(false);
+});
+
+test('an item the queue moves to gets the state of the item before it', async () => {
+    vi.stubGlobal('window', {});
+    PlaybackManager.setPlayerManager({
+        stop: vi.fn()
+    } as unknown as framework.PlayerManager);
+    await PlaybackManager.playFromOptions({
+        items: [{ Id: 'first' }, { Id: 'second' }]
+    });
+    Object.assign(PlaybackManager.playbackState, {
+        audioStreamIndex: 2,
+        itemId: 'first',
+        subtitleStreamIndex: 3
+    });
+
+    PlaybackManager.playNextItem();
+    // The next item's load resets the state before its tracks are chosen.
+    PlaybackManager.resetPlaybackScope();
+
+    expect(mocks.playBeforeDone).toHaveBeenLastCalledWith(
+        { Id: 'second' },
+        { items: [] },
+        expect.objectContaining({
+            audioStreamIndex: 2,
+            itemId: 'first',
+            subtitleStreamIndex: 3
+        })
+    );
+
+    PlaybackManager.playbackState.itemId = 'second';
+    PlaybackManager.playPreviousItem();
+
+    expect(mocks.playBeforeDone).toHaveBeenLastCalledWith(
+        { Id: 'first' },
+        { items: [] },
+        expect.objectContaining({ itemId: 'second' })
+    );
 });

@@ -1,4 +1,5 @@
 import { getReportingParams } from '../helpers';
+import { noteStopReported } from './jellyfinActions';
 import { JellyfinApi } from './jellyfinApi';
 import { PlaybackManager } from './playbackManager';
 import { wasStoppedDuringLoad } from './stopDuringLoad';
@@ -40,8 +41,11 @@ export function reportStopOnExit(): void {
         return;
     }
 
+    const reportingParams = getReportingParams(playbackState);
+
+    noteStopReported(reportingParams.PlaySessionId);
     void fetch(JellyfinApi.createUrl('Sessions/Playing/Stopped'), {
-        body: JSON.stringify(getReportingParams(playbackState)),
+        body: JSON.stringify(reportingParams),
         headers: {
             Authorization: JellyfinApi.jellyfinApi.authorizationHeader,
             'Content-Type': 'application/json'

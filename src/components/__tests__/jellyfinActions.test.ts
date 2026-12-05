@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     broadcast: vi.fn(),
     reportPlaybackProgress: vi.fn(() => Promise.resolve()),
     reportPlaybackStart: vi.fn(() => Promise.resolve()),
+    reportPlaybackStopped: vi.fn(() => Promise.resolve()),
     stoppedDuringLoad: new Set<string>()
 }));
 
@@ -13,7 +14,8 @@ vi.mock('@jellyfin/sdk/lib/utils/api', () => ({
     getMediaInfoApi: vi.fn(),
     getPlaystateApi: (): unknown => ({
         reportPlaybackProgress: mocks.reportPlaybackProgress,
-        reportPlaybackStart: mocks.reportPlaybackStart
+        reportPlaybackStart: mocks.reportPlaybackStart,
+        reportPlaybackStopped: mocks.reportPlaybackStopped
     })
 }));
 vi.mock('../../helpers', () => ({
@@ -33,6 +35,7 @@ vi.mock('../stopDuringLoad', () => ({
 const state = {} as PlaybackState;
 
 beforeEach(() => {
+    vi.resetModules();
     vi.clearAllMocks();
     mocks.stoppedDuringLoad.clear();
 });
@@ -67,4 +70,28 @@ test('another play session reports its progress as usual', async () => {
 
     expect(mocks.reportPlaybackProgress).toHaveBeenCalledTimes(1);
     expect(mocks.broadcast).toHaveBeenCalledTimes(1);
+});
+
+describe('a play session whose stop was reported', () => {
+    test('reports no progress to the server, and still tells the sender', async () => {
+        const { reportPlaybackProgress, reportPlaybackStopped } =
+            await import('../jellyfinActions');
+
+        await reportPlaybackStopped(state, { PlaySessionId: 'ended' });
+        mocks.broadcast.mockClear();
+        await reportPlaybackProgress(state, { PlaySessionId: 'ended' });
+
+        expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
+        expect(mocks.broadcast).toHaveBeenCalledTimes(1);
+    });
+
+    test('reports no start when its player plays again', async () => {
+        const { reportPlaybackStart, reportPlaybackStopped } =
+            await import('../jellyfinActions');
+
+        await reportPlaybackStopped(state, { PlaySessionId: 'ended' });
+        await reportPlaybackStart(state, { PlaySessionId: 'ended' });
+
+        expect(mocks.reportPlaybackStart).not.toHaveBeenCalled();
+    });
 });

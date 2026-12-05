@@ -1,7 +1,8 @@
 import type {
     BaseItemDto,
     MediaStream,
-    MediaSourceInfo
+    MediaSourceInfo,
+    UserConfiguration
 } from '@jellyfin/sdk/lib/generated-client';
 import { getSessionApi, getUserLibraryApi } from '@jellyfin/sdk/lib/utils/api';
 import {
@@ -12,6 +13,7 @@ import {
     getStreamByIndex,
     getShuffleItems,
     getInstantMixItems,
+    getUser,
     translateRequestedItems,
     broadcastConnectionErrorMessage,
     broadcastToMessageBus,
@@ -31,6 +33,7 @@ import { reportStopOnExit } from './exitReport';
 import { installStopDuringLoad, wasStoppedDuringLoad } from './stopDuringLoad';
 import { JellyfinApi } from './jellyfinApi';
 import { PlaybackManager, type PlaybackState } from './playbackManager';
+import { getQueueItemOptions, type PreviousItem } from './queueItemOptions';
 import { CommandHandler } from './commandHandler';
 import { getMaxBitrateSupport } from './codecSupportHelper';
 import type { BusMessageType, PlayRequest, StreamInfo } from '~/types/global';
@@ -202,6 +205,12 @@ function defaultOnStop(): void {
     PlaybackManager.onStop();
 }
 
+// The playback state of the media that played to its end. ENDED resets the
+// scope and starts the next item before MEDIA_FINISHED reports the stop.
+let endedPlaybackState: PlaybackState | null = null;
+// The play session whose stop MEDIA_FINISHED reported last.
+let reportedPlaySessionId = '';
+
 /**
  * Report the stop of the media that finished.
  * @param mediaFinishedEvent - why and where the media finished
@@ -212,7 +221,13 @@ export async function onMediaFinished(
         'currentMediaTime' | 'endedReason'
     >
 ): Promise<void> {
-    const playbackState = PlaybackManager.playbackState;
+    const ended =
+        mediaFinishedEvent.endedReason === 'END_OF_STREAM'
+            ? endedPlaybackState
+            : null;
+    const playbackState = ended ?? PlaybackManager.playbackState;
+
+    endedPlaybackState = null;
 
     // Don't notify server or client if changing streams, but notify next time.
     if (playbackState.isChangingStream) {
@@ -238,6 +253,7 @@ export async function onMediaFinished(
         return;
     }
 
+    reportedPlaySessionId = playbackState.playSessionId;
     await reportPlaybackStopped(playbackState, {
         ...getReportingParams(playbackState),
         PositionTicks: getStopPositionTicks(
@@ -246,7 +262,11 @@ export async function onMediaFinished(
         )
     });
 
-    defaultOnStop();
+    // ENDED has moved on already, to the next item or to the idle screen:
+    // onStop now would put that screen over the next item.
+    if (!ended) {
+        defaultOnStop();
+    }
 }
 
 window.playerManager.addEventListener(
@@ -259,23 +279,36 @@ window.playerManager.addEventListener(
     defaultOnStop
 );
 
+/**
+ * Move on from the media that played to its end.
+ */
+export function onEnded(): void {
+    const playbackState = PlaybackManager.playbackState;
+
+    // If we're changing streams, do not report playback ended.
+    if (playbackState.isChangingStream) {
+        endedPlaybackState = null;
+
+        return;
+    }
+
+    const ended = { ...playbackState };
+
+    // Unless MEDIA_FINISHED came first and reported it already.
+    endedPlaybackState =
+        playbackState.playSessionId === reportedPlaySessionId ? null : ended;
+    PlaybackManager.resetPlaybackScope();
+
+    // The next item follows the tracks of this one, which the reset cleared.
+    if (!PlaybackManager.playNextItem(false, ended)) {
+        PlaybackManager.resetPlaylist();
+        PlaybackManager.onStop();
+    }
+}
+
 window.playerManager.addEventListener(
     cast.framework.events.EventType.ENDED,
-    (): void => {
-        const playbackState = PlaybackManager.playbackState;
-
-        // If we're changing streams, do not report playback ended.
-        if (playbackState.isChangingStream) {
-            return;
-        }
-
-        PlaybackManager.resetPlaybackScope();
-
-        if (!PlaybackManager.playNextItem()) {
-            PlaybackManager.resetPlaylist();
-            PlaybackManager.onStop();
-        }
-    }
+    onEnded
 );
 
 // Notify of playback start as soon as the media is playing. Only then is the tick position good.
@@ -671,18 +704,35 @@ export async function shuffle(
 }
 
 /**
+ * Get the user's settings.
+ * @returns the settings, or undefined when they cannot be read
+ */
+async function getUserConfiguration(): Promise<UserConfiguration | undefined> {
+    try {
+        return (await getUser()).Configuration;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
  * onStopPlayerBeforePlaybackDone
  * This function fetches the full information of an item before playing it.
  * Only item.Id needs to be set.
  * @param item - Item to look up
  * @param options - Extra information about how it should be played back.
+ * @param previous - state of the item before it, when the queue moves to it
  * @returns Promise waiting for the item to be loaded for playback
  */
 export async function onStopPlayerBeforePlaybackDone(
     item: BaseItemDto,
-    options: PlayRequest
+    options: PlayRequest,
+    previous?: PreviousItem
 ): Promise<void> {
     if (item.Id) {
+        // Read alongside the item: an item the queue moves to keeps the
+        // tracks of the one before when the user's settings say so.
+        const configuration = previous ? getUserConfiguration() : undefined;
         let response;
 
         try {
@@ -697,7 +747,19 @@ export async function onStopPlayerBeforePlaybackDone(
             return;
         }
 
-        PlaybackManager.playItemInternal(response.data, options);
+        PlaybackManager.playItemInternal(
+            response.data,
+            previous
+                ? {
+                      ...options,
+                      ...getQueueItemOptions(
+                          response.data,
+                          previous,
+                          await configuration
+                      )
+                  }
+                : options
+        );
     }
 }
 

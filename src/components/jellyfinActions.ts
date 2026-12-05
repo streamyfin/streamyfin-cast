@@ -25,6 +25,8 @@ import type {
 
 let pingInterval: number;
 let lastTranscoderPing = 0;
+// The play session whose stop was reported last.
+let stopReportedPlaySessionId = '';
 
 /**
  * Start the transcoder pinging.
@@ -57,6 +59,28 @@ export function stopPingInterval(): void {
 }
 
 /**
+ * Note that the stop of a play session was reported, and report nothing more
+ * for it to the server. The player winding down still fires a pause, a time
+ * update or a play: its report would reach the server after the stop, once the
+ * transcode is gone, and the server would show the media playing again, in
+ * DirectPlay.
+ * @param playSessionId - play session whose stop was reported
+ */
+export function noteStopReported(playSessionId?: string | null): void {
+    stopReportedPlaySessionId = playSessionId ?? '';
+    stopPingInterval();
+}
+
+/**
+ * Whether the stop of a play session was reported, see noteStopReported.
+ * @param playSessionId - play session to check
+ * @returns true when its stop was reported
+ */
+function wasStopReported(playSessionId?: string | null): boolean {
+    return !!playSessionId && playSessionId === stopReportedPlaySessionId;
+}
+
+/**
  * Report to the server that playback has started.
  * @param state - playback state.
  * @param reportingParams - parameters to send to the server
@@ -66,8 +90,12 @@ export async function reportPlaybackStart(
     state: PlaybackState,
     reportingParams: PlaybackProgressInfo
 ): Promise<void> {
-    // Its stop was reported during the load: it no longer plays for anyone.
-    if (wasStoppedDuringLoad(reportingParams.PlaySessionId)) {
+    // Its stop was reported, during the load or after: it no longer plays for
+    // anyone.
+    if (
+        wasStoppedDuringLoad(reportingParams.PlaySessionId) ||
+        wasStopReported(reportingParams.PlaySessionId)
+    ) {
         return;
     }
 
@@ -115,7 +143,11 @@ export async function reportPlaybackProgress(
         type: broadcastEventName
     });
 
-    if (reportToServer === false) {
+    // The sender still hears of it, but after its stop the server must not.
+    if (
+        reportToServer === false ||
+        wasStopReported(reportingParams.PlaySessionId)
+    ) {
         return Promise.resolve();
     }
 
@@ -137,7 +169,7 @@ export async function reportPlaybackStopped(
     state: PlaybackState,
     reportingParams: PlaybackProgressInfo
 ): Promise<void> {
-    stopPingInterval();
+    noteStopReported(reportingParams.PlaySessionId);
 
     broadcastToMessageBus({
         data: getSenderReportingData(state, reportingParams),

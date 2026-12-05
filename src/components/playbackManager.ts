@@ -27,6 +27,7 @@ import {
     checkDirectPlay,
     createMediaInformation
 } from './maincontroller';
+import type { PreviousItem } from './queueItemOptions';
 import { trackLoad } from './stopDuringLoad';
 import type { ItemIndex, PlayRequest } from '~/types/global';
 
@@ -162,12 +163,21 @@ export abstract class PlaybackManager {
         return this.activePlaylistIndex > 0;
     }
 
-    static playNextItem(stopPlayer = false): boolean {
+    /**
+     * Play the next item of the queue.
+     * @param stopPlayer - whether to stop the media playing first
+     * @param previous - state of the item before it, a copy of the current one by default
+     * @returns false when the queue has no next item
+     */
+    static playNextItem(
+        stopPlayer = false,
+        previous: PreviousItem = { ...this.playbackState }
+    ): boolean {
         const nextItemInfo = this.getNextPlaybackItemInfo();
 
         if (nextItemInfo) {
             this.activePlaylistIndex = nextItemInfo.index;
-            this.playItem({ items: [] }, stopPlayer);
+            this.playItem({ items: [] }, stopPlayer, previous);
 
             return true;
         }
@@ -178,7 +188,7 @@ export abstract class PlaybackManager {
     static playPreviousItem(): boolean {
         if (this.activePlaylist && this.activePlaylistIndex > 0) {
             this.activePlaylistIndex--;
-            this.playItem({ items: [] }, true);
+            this.playItem({ items: [] }, true, { ...this.playbackState });
 
             return true;
         }
@@ -189,7 +199,8 @@ export abstract class PlaybackManager {
     // play item from playlist
     private static async playItem(
         options: PlayRequest,
-        stopPlayer = false
+        stopPlayer = false,
+        previous?: PreviousItem
     ): Promise<void> {
         if (stopPlayer) {
             this.stop();
@@ -199,7 +210,7 @@ export abstract class PlaybackManager {
 
         console.log(`Playing index ${this.activePlaylistIndex}`, item);
 
-        return await onStopPlayerBeforePlaybackDone(item, options);
+        return await onStopPlayerBeforePlaybackDone(item, options, previous);
     }
 
     // Would set private, but some refactorings need to happen first.

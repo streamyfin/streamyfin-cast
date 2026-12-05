@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 interface Mocks {
+    noteStopReported: ReturnType<typeof vi.fn>;
     params: Record<string, unknown>;
     playerState: string;
     state: { itemId?: string; playSessionId?: string };
@@ -8,6 +9,7 @@ interface Mocks {
 }
 
 const mocks: Mocks = vi.hoisted(() => ({
+    noteStopReported: vi.fn(),
     params: {
         ItemId: 'itemId',
         LiveStreamId: 'liveStreamId',
@@ -25,6 +27,9 @@ vi.mock('../jellyfinApi', () => ({
         createUrl: (path: string): string => `https://server/${path}`,
         jellyfinApi: { authorizationHeader: 'MediaBrowser Token="token"' }
     }
+}));
+vi.mock('../jellyfinActions', () => ({
+    noteStopReported: mocks.noteStopReported
 }));
 vi.mock('../playbackManager', () => ({
     PlaybackManager: {
@@ -46,6 +51,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
     vi.resetModules();
     fetchMock.mockReset();
+    mocks.noteStopReported.mockReset();
     mocks.playerState = 'PLAYING';
     mocks.state = { itemId: 'itemId' };
     mocks.stoppedDuringLoad.clear();
@@ -79,6 +85,14 @@ describe('the stop of a receiver app that is closed', () => {
                 method: 'POST'
             }
         );
+    });
+
+    test('silences the progress reports of what it stopped', async () => {
+        const { reportStopOnExit } = await import('../exitReport');
+
+        reportStopOnExit();
+
+        expect(mocks.noteStopReported).toHaveBeenCalledWith('playSessionId');
     });
 
     test('is reported once when the page sends both of its exit events', async () => {
