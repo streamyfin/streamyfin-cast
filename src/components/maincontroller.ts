@@ -257,7 +257,9 @@ export async function onMediaFinished(
         return;
     }
 
-    reportedPlaySessionId = playbackState.playSessionId;
+    const stoppedPlaySessionId = playbackState.playSessionId;
+
+    reportedPlaySessionId = stoppedPlaySessionId;
     await reportPlaybackStopped(playbackState, {
         ...getReportingParams(playbackState),
         PositionTicks: getStopPositionTicks(
@@ -268,9 +270,17 @@ export async function onMediaFinished(
 
     // ENDED has moved on already, to the next item or to the idle screen:
     // onStop now would put that screen over the next item.
-    if (!ended) {
-        defaultOnStop();
+    if (ended) {
+        return;
     }
+
+    // PlayNow or Next stopped this media to load another, whose load went on
+    // while the server answered: onStop would put the idle screen over it.
+    if (PlaybackManager.playbackState.playSessionId !== stoppedPlaySessionId) {
+        return;
+    }
+
+    defaultOnStop();
 }
 
 window.playerManager.addEventListener(
