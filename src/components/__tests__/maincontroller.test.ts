@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
     onEnded,
+    onMediaElementVolumeChange,
     onMediaFinished,
     onStopPlayerBeforePlaybackDone,
     translateItems
@@ -36,16 +37,23 @@ const mocks = vi.hoisted(() => {
     global.cast = stub;
     global.window = stub;
 
+    // No sender has named a server yet, unless a test says so.
+    const jellyfinApi: { jellyfinApi: unknown; serverAddress?: string } = {
+        jellyfinApi: undefined
+    };
+
     return {
         connectionError: vi.fn(),
         getItem: vi.fn(),
         getReportingParams: vi.fn(),
         getUser: vi.fn(),
+        jellyfinApi,
         onStop: vi.fn(),
         // The stub, unless a test gives the playback state it needs.
         playbackState: stub,
         playItemInternal: vi.fn(),
         playNextItem: vi.fn(),
+        reportPlaybackProgress: vi.fn(),
         reportPlaybackStopped: vi.fn(),
         resetPlaybackScope: vi.fn(),
         stopActiveEncodings: vi.fn(),
@@ -74,13 +82,13 @@ vi.mock('../jellyfinActions', () => ({
     detectBitrate: vi.fn(),
     noteStopReported: vi.fn(),
     play: vi.fn(),
-    reportPlaybackProgress: vi.fn(),
+    reportPlaybackProgress: mocks.reportPlaybackProgress,
     reportPlaybackStart: vi.fn(),
     reportPlaybackStopped: mocks.reportPlaybackStopped,
     stopActiveEncodings: mocks.stopActiveEncodings
 }));
 vi.mock('../deviceprofileBuilder', () => ({ getDeviceProfile: vi.fn() }));
-vi.mock('../jellyfinApi', () => ({ JellyfinApi: { jellyfinApi: {} } }));
+vi.mock('../jellyfinApi', () => ({ JellyfinApi: mocks.jellyfinApi }));
 vi.mock('../playbackManager', () => ({
     PlaybackManager: new Proxy(
         {},
@@ -125,6 +133,9 @@ beforeEach(() => {
     vi.clearAllMocks();
     mocks.playbackState = mocks.stub;
     mocks.stoppedDuringLoad.clear();
+    // In place: the mocked module holds this very object.
+    mocks.jellyfinApi.jellyfinApi = undefined;
+    delete mocks.jellyfinApi.serverAddress;
 });
 
 describe('a server the receiver cannot reach', () => {
@@ -144,6 +155,46 @@ describe('a server the receiver cannot reach', () => {
         await onStopPlayerBeforePlaybackDone({ Id: 'itemId' }, { items: [] });
 
         expect(mocks.connectionError).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a volume change on the TV', () => {
+    const volumeChanged = {
+        data: { level: 0.5, muted: false }
+    } as unknown as framework.system.Event;
+
+    // The handler keeps the level on the window, which the stub would not.
+    beforeEach(() => {
+        global.window = {} as Window & typeof globalThis;
+        mocks.playbackState = { playSessionId: '' };
+    });
+
+    afterEach(() => {
+        global.window = mocks.stub;
+    });
+
+    // The receiver starts with the TV's volume, before any sender has named
+    // a server: there is no API to report it with.
+    test('is not reported before a sender has named the server', () => {
+        onMediaElementVolumeChange(volumeChanged);
+
+        expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
+    });
+
+    test('is reported once a sender has named the server', () => {
+        Object.assign(mocks.jellyfinApi, {
+            jellyfinApi: {},
+            serverAddress: 'server'
+        });
+
+        onMediaElementVolumeChange(volumeChanged);
+
+        expect(mocks.reportPlaybackProgress).toHaveBeenCalledWith(
+            expect.anything(),
+            undefined,
+            true,
+            'volumechange'
+        );
     });
 });
 

@@ -107,11 +107,15 @@ export function onMediaElementPlaying(): void {
  * onMediaElementVolumeChange
  * @param event - event
  */
-function onMediaElementVolumeChange(event: framework.system.Event): void {
+export function onMediaElementVolumeChange(
+    event: framework.system.Event
+): void {
     window.volume = (event as framework.system.SystemVolumeChangedEvent).data;
     console.log(`Received volume update: ${window.volume.level}`);
 
-    if (JellyfinApi.serverAddress !== null) {
+    // The TV gives its volume as the receiver starts, before any sender has
+    // named a server: the address is undefined then, not null.
+    if (JellyfinApi.serverAddress) {
         reportEvent('volumechange', true);
     }
 }
