@@ -157,6 +157,26 @@ describe('the end of a media', () => {
         expect(mocks.onStop).toHaveBeenCalledTimes(1);
     });
 
+    // The server can answer a stop seconds later, once another item's load
+    // has set its own play session.
+    test.each([
+        ['PlayNow or Next stopped it to load another', 'STOPPED'],
+        ['it ended, before ENDED moved to the next item', 'END_OF_STREAM']
+    ] as const)(
+        'leaves the screen to the item loaded while its stop was reported, when %s',
+        async (_case, endedReason) => {
+            mocks.playbackState = { playSessionId: 'replaced' };
+            mocks.reportPlaybackStopped.mockImplementationOnce(async () => {
+                mocks.playbackState.playSessionId = 'new-session';
+            });
+
+            await onMediaFinished({ endedReason });
+
+            expect(mocks.reportPlaybackStopped).toHaveBeenCalledTimes(1);
+            expect(mocks.onStop).not.toHaveBeenCalled();
+        }
+    );
+
     test('is not reported again when its stop was reported during its load', async () => {
         mocks.playbackState = { playSessionId: 'stopped' };
         mocks.stoppedDuringLoad.add('stopped');
