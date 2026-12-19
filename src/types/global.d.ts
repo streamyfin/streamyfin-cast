@@ -17,6 +17,7 @@ import type {
 } from 'chromecast-caf-receiver/cast.framework.messages';
 
 type BusMessageType =
+    | 'capabilities'
     | 'connectionerror'
     | 'error'
     | 'playbackerror'
@@ -27,11 +28,23 @@ type BusMessageType =
     | 'repeatmodechange'
     | 'volumechange';
 
+// What the receiver can do beyond the commands every receiver takes: one key
+// per function, an object of its details as the value, empty when it has none.
+export type Features = Record<string, Record<string, unknown>>;
+
+// The answer to GetCapabilities
+export interface CapabilitiesData {
+    features: Features;
+    protocol: number;
+    // The version the receiver reports to the server
+    version: string;
+}
+
 // Messagebus message
 export interface BusMessage {
     type: BusMessageType;
     message?: string;
-    data?: string;
+    data?: string | CapabilitiesData;
 }
 
 //

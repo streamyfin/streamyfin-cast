@@ -35,6 +35,7 @@ import { JellyfinApi } from './jellyfinApi';
 import { PlaybackManager, type PlaybackState } from './playbackManager';
 import { getQueueItemOptions, type PreviousItem } from './queueItemOptions';
 import { CommandHandler } from './commandHandler';
+import { Capabilities } from './capabilities';
 import { getMaxBitrateSupport } from './codecSupportHelper';
 import type { BusMessageType, PlayRequest, StreamInfo } from '~/types/global';
 
@@ -44,6 +45,7 @@ window.playerManager = window.castReceiverContext.getPlayerManager();
 PlaybackManager.setPlayerManager(window.playerManager);
 
 CommandHandler.configure(window.playerManager);
+Capabilities.install(window.playerManager);
 
 PlaybackManager.resetPlaybackScope();
 
