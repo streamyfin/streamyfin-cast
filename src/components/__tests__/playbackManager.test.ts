@@ -64,7 +64,10 @@ test('a new load starts out not played', () => {
 });
 
 test('an item the queue moves to gets the state of the item before it', async () => {
-    vi.stubGlobal('window', {});
+    // The queue is published to the senders on every change.
+    vi.stubGlobal('window', {
+        castReceiverContext: { sendCustomMessage: vi.fn() }
+    });
     PlaybackManager.setPlayerManager({
         stop: vi.fn()
     } as unknown as framework.PlayerManager);

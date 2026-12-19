@@ -7,6 +7,7 @@ import type {
     DataMessage,
     DisplayRequest,
     PlayRequest,
+    QueueEditRequest,
     SeekRequest,
     SetIndexRequest,
     SetRepeatModeRequest,
@@ -32,6 +33,7 @@ export abstract class CommandHandler {
     private static supportedCommands: SupportedCommands = {
         DisplayContent: CommandHandler.displayContentHandler,
         GetCapabilities: CommandHandler.getCapabilitiesHandler,
+        GetQueue: CommandHandler.getQueueHandler,
         Identify: CommandHandler.IdentifyHandler,
         InstantMix: CommandHandler.instantMixHandler,
         Mute: CommandHandler.MuteHandler,
@@ -42,6 +44,9 @@ export abstract class CommandHandler {
         PlayNow: CommandHandler.playNowHandler,
         PlayPause: CommandHandler.PlayPauseHandler,
         PreviousTrack: CommandHandler.previousTrackHandler,
+        QueueInsertNext: CommandHandler.queueEditHandler,
+        QueueMove: CommandHandler.queueEditHandler,
+        QueueRemove: CommandHandler.queueEditHandler,
         Seek: CommandHandler.SeekHandler,
         SetAudioStreamIndex: CommandHandler.setAudioStreamIndexHandler,
         SetRepeatMode: CommandHandler.SetRepeatModeHandler,
@@ -96,6 +101,17 @@ export abstract class CommandHandler {
 
     static getCapabilitiesHandler(): void {
         Capabilities.announce();
+    }
+
+    static getQueueHandler(): void {
+        PlaybackManager.publishQueue();
+    }
+
+    static queueEditHandler(data: DataMessage): void {
+        PlaybackManager.editQueue(
+            data.command,
+            data.options as QueueEditRequest
+        );
     }
 
     static nextTrackHandler(): void {

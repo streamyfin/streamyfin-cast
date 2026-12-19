@@ -20,10 +20,11 @@ export abstract class Capabilities {
     /**
      * The functions this receiver has beyond the commands every receiver
      * takes, each with its details.
-     * @returns one key per function, none so far
+     * @returns one key per function
      */
     static getFeatures(): Features {
-        return {};
+        // GetQueue, QueueInsertNext, QueueRemove and QueueMove
+        return { queueEdit: {} };
     }
 
     /**
