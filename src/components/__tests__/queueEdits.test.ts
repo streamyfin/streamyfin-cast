@@ -297,6 +297,18 @@ describe('an edit is refused with range', () => {
     test.each([
         ['an insert of nothing', 'QueueInsertNext', { items: [] }],
         ['an insert of an item with no id', 'QueueInsertNext', { items: [{}] }],
+        // A container plays through children picked when it is translated,
+        // which an edit is not: the receiver would try to play it as it is.
+        [
+            'an insert of a folder',
+            'QueueInsertNext',
+            { items: [{ Id: 'x', IsFolder: true, Type: 'MusicAlbum' }] }
+        ],
+        [
+            'an insert of a playlist',
+            'QueueInsertNext',
+            { items: [{ Id: 'x', IsFolder: false, Type: 'Playlist' }] }
+        ],
         ['a remove past the end', 'QueueRemove', { id: 'a', index: 2 }],
         ['a remove at no index', 'QueueRemove', { id: 'b' }],
         ['a move past the end', 'QueueMove', { from: 1, id: 'b', to: 2 }],

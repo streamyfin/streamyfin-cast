@@ -14,6 +14,21 @@ export interface QueueState {
     index: number;
 }
 
+// Played through children picked when a PlayNow or PlayLast translates them.
+const CONTAINER_TYPES = new Set(['MusicArtist', 'MusicGenre', 'Playlist']);
+
+/**
+ * Whether an edit can put this item in the queue: one with an id that plays
+ * as it is. A container is refused, as nothing translates it into its
+ * children here.
+ * @param item - an item a sender sent
+ * @returns true for an item that plays as it is
+ */
+const isPlayable = (item: BaseItemDto | undefined): boolean =>
+    typeof item?.Id === 'string' &&
+    item.IsFolder !== true &&
+    !CONTAINER_TYPES.has(item.Type ?? '');
+
 /**
  * Whether a value names a place in a list of this length.
  * @param value - the place a sender gave
@@ -29,7 +44,7 @@ const isPlace = (value: unknown, length: number): value is number =>
  * Apply an edit a sender asks for. An edit only touches what it names: the
  * item playing stays the one playing, and its index follows it. One that
  * names no place of the queue, or an item that is not at the place given,
- * changes nothing.
+ * changes nothing, and so does an insert of an item that is no track.
  * @param queue - the queue as it is
  * @param command - QueueInsertNext, QueueRemove or QueueMove
  * @param options - what the edit names
@@ -54,7 +69,7 @@ export function applyQueueEdit(
             if (
                 !Array.isArray(added) ||
                 added.length === 0 ||
-                !added.every((item) => typeof item?.Id === 'string')
+                !added.every(isPlayable)
             ) {
                 return 'range';
             }
