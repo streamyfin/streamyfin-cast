@@ -119,9 +119,13 @@ function getDirectPlayProfiles(): DirectPlayProfile[] {
                 });
                 break;
             case 'aac':
+                // An m4b (an audiobook) is the same MP4 file as an m4a, but
+                // the server reports it as its own container. Left out, the
+                // server remuxes it into a single MPEG-TS stream, which the
+                // device does not play outside HLS.
                 DirectPlayProfiles.push({
                     AudioCodec: audioFormat,
-                    Container: 'm4a',
+                    Container: 'm4a,m4b',
                     Type: DlnaProfileType.Audio
                 });
                 break;

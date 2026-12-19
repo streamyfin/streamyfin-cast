@@ -159,7 +159,7 @@ describe('GetCapabilities', () => {
         }
     );
 
-    test('is answered with the queue edits and the sleep timer by this receiver', async () => {
+    test('is answered with the queue edits, the sleep timer and m4b by this receiver', async () => {
         const { CommandHandler } = await load();
         const answer = answerOf('an answer with no feature');
 
@@ -173,7 +173,7 @@ describe('GetCapabilities', () => {
                 ...answer,
                 data: {
                     ...answer.data,
-                    features: { queueEdit: {}, sleepTimer: {} }
+                    features: { m4b: {}, queueEdit: {}, sleepTimer: {} }
                 }
             }
         ]);
