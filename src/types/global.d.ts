@@ -25,6 +25,8 @@ type BusMessageType =
     | 'playbackstart'
     | 'playbackstop'
     | 'playstatechange'
+    | 'queue'
+    | 'queueRejected'
     | 'repeatmodechange'
     | 'volumechange';
 
@@ -40,11 +42,27 @@ export interface CapabilitiesData {
     version: string;
 }
 
+// The queue as the senders see it, sent after every change and to GetQueue
+export interface QueueData {
+    // The item playing, -1 for none
+    index: number;
+    items: { id: string }[];
+    // Counts changes of the items, not of the index
+    version: number;
+}
+
+// An edit the receiver did not apply: the queue follows it
+export interface QueueRejectedData {
+    reason: 'range' | 'stale';
+    // The version the receiver holds
+    version: number;
+}
+
 // Messagebus message
 export interface BusMessage {
     type: BusMessageType;
     message?: string;
-    data?: string | CapabilitiesData;
+    data?: string | CapabilitiesData | QueueData | QueueRejectedData;
 }
 
 //
@@ -81,13 +99,28 @@ export interface SeekRequest {
     position: number; // seconds
 }
 
+// QueueInsertNext, QueueRemove and QueueMove, each computed on baseVersion
+export interface QueueEditRequest {
+    baseVersion: number;
+    // QueueInsertNext
+    items?: BaseItemDto[];
+    // QueueRemove and QueueMove: the item at index or from
+    id?: string;
+    // QueueRemove
+    index?: number;
+    // QueueMove: the place it leaves and the one it takes
+    from?: number;
+    to?: number;
+}
+
 export interface DataMessage {
     options:
         | PlayRequest
         | DisplayRequest
         | SetIndexRequest
         | SetRepeatModeRequest
-        | SeekRequest;
+        | SeekRequest
+        | QueueEditRequest;
     command: string;
 }
 

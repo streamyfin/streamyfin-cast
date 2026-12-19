@@ -673,9 +673,7 @@ export async function translateItems(
     }
 
     if (method == 'PlayNext' || method == 'PlayLast') {
-        for (let i = 0, length = options.items.length; i < length; i++) {
-            PlaybackManager.enqueue(options.items[i]);
-        }
+        PlaybackManager.enqueue(options.items);
     } else {
         PlaybackManager.playFromOptions(data.options);
     }
