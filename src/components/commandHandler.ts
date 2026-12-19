@@ -26,6 +26,7 @@ import { reportPlaybackProgress } from './jellyfinActions';
 import { PlaybackManager } from './playbackManager';
 import { DocumentManager } from './documentManager';
 import { Capabilities } from './capabilities';
+import { SleepTimer } from './sleepTimer';
 
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 export abstract class CommandHandler {
@@ -50,6 +51,7 @@ export abstract class CommandHandler {
         Seek: CommandHandler.SeekHandler,
         SetAudioStreamIndex: CommandHandler.setAudioStreamIndexHandler,
         SetRepeatMode: CommandHandler.SetRepeatModeHandler,
+        SetSleepTimer: CommandHandler.setSleepTimerHandler,
         SetSubtitleStreamIndex: CommandHandler.setSubtitleStreamIndexHandler,
         SetVolume: CommandHandler.SetVolumeHandler,
         Shuffle: CommandHandler.shuffleHandler,
@@ -101,6 +103,12 @@ export abstract class CommandHandler {
 
     static getCapabilitiesHandler(): void {
         Capabilities.announce();
+        // A phone that comes back reads the time left of a timer here.
+        SleepTimer.publishIfRunning();
+    }
+
+    static setSleepTimerHandler(data: DataMessage): void {
+        SleepTimer.request(data.options);
     }
 
     static getQueueHandler(): void {

@@ -28,6 +28,7 @@ type BusMessageType =
     | 'queue'
     | 'queueRejected'
     | 'repeatmodechange'
+    | 'sleepTimer'
     | 'volumechange';
 
 // What the receiver can do beyond the commands every receiver takes: one key
@@ -58,11 +59,32 @@ export interface QueueRejectedData {
     version: number;
 }
 
+// SetSleepTimer, in one of four forms: it replaces the timer that runs
+export type SleepTimerRequest =
+    | { mode: 'duration'; seconds: number }
+    | { mode: 'endOfItem' }
+    | { mode: 'position'; positionSeconds: number }
+    | { mode: 'off' };
+
+// The sleep timer as the senders see it, sent on every change, at its end and
+// after each answer to GetCapabilities while one runs
+export interface SleepTimerData {
+    expired: boolean;
+    mode: SleepTimerRequest['mode'];
+    // The time played left of a duration, null for the other modes
+    remainingSeconds: number | null;
+}
+
 // Messagebus message
 export interface BusMessage {
     type: BusMessageType;
     message?: string;
-    data?: string | CapabilitiesData | QueueData | QueueRejectedData;
+    data?:
+        | string
+        | CapabilitiesData
+        | QueueData
+        | QueueRejectedData
+        | SleepTimerData;
 }
 
 //
@@ -120,7 +142,8 @@ export interface DataMessage {
         | SetIndexRequest
         | SetRepeatModeRequest
         | SeekRequest
-        | QueueEditRequest;
+        | QueueEditRequest
+        | SleepTimerRequest;
     command: string;
 }
 
