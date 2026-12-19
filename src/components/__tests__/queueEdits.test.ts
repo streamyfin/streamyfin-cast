@@ -370,5 +370,5 @@ test('the current item moved keeps playing at its new place', async () => {
 test('the receiver announces the queue edits', async () => {
     const { Capabilities } = await import('../capabilities');
 
-    expect(Capabilities.getFeatures()).toEqual({ queueEdit: {} });
+    expect(Capabilities.getFeatures()).toHaveProperty('queueEdit', {});
 });

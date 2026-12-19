@@ -36,6 +36,7 @@ import { PlaybackManager, type PlaybackState } from './playbackManager';
 import { getQueueItemOptions, type PreviousItem } from './queueItemOptions';
 import { CommandHandler } from './commandHandler';
 import { Capabilities } from './capabilities';
+import { SleepTimer } from './sleepTimer';
 import { getMaxBitrateSupport } from './codecSupportHelper';
 import type { BusMessageType, PlayRequest, StreamInfo } from '~/types/global';
 
@@ -46,6 +47,7 @@ PlaybackManager.setPlayerManager(window.playerManager);
 
 CommandHandler.configure(window.playerManager);
 Capabilities.install(window.playerManager);
+SleepTimer.install(window.playerManager);
 
 PlaybackManager.resetPlaybackScope();
 
@@ -314,6 +316,15 @@ export function onEnded(): void {
     endedPlaybackState =
         playbackState.playSessionId === reportedPlaySessionId ? null : ended;
     PlaybackManager.resetPlaybackScope();
+
+    // A sleep timer set to the end of this item: nothing more loads, and the
+    // receiver rests on its waiting screen with the queue kept, as a Stop
+    // leaves it. MEDIA_FINISHED reports the stop at the end.
+    if (SleepTimer.endsWithItem()) {
+        PlaybackManager.onStop();
+
+        return;
+    }
 
     // The next item follows the tracks of this one, which the reset cleared.
     if (!PlaybackManager.playNextItem(false, ended)) {
