@@ -27,6 +27,7 @@ import { PlaybackManager } from './playbackManager';
 import { DocumentManager } from './documentManager';
 import { Capabilities } from './capabilities';
 import { SleepTimer } from './sleepTimer';
+import { PlaybackRate } from './playbackRate';
 
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 export abstract class CommandHandler {
@@ -50,6 +51,7 @@ export abstract class CommandHandler {
         QueueRemove: CommandHandler.queueEditHandler,
         Seek: CommandHandler.SeekHandler,
         SetAudioStreamIndex: CommandHandler.setAudioStreamIndexHandler,
+        SetPlaybackRate: CommandHandler.setPlaybackRateHandler,
         SetRepeatMode: CommandHandler.SetRepeatModeHandler,
         SetSleepTimer: CommandHandler.setSleepTimerHandler,
         SetSubtitleStreamIndex: CommandHandler.setSubtitleStreamIndexHandler,
@@ -72,6 +74,9 @@ export abstract class CommandHandler {
     }
 
     static playNowHandler(data: DataMessage): void {
+        // A new queue plays at 1. Before the items are read from the server:
+        // the sender's SetPlaybackRate that follows sets the rate of this one.
+        PlaybackRate.reset();
         translateItems(data, data.options as PlayRequest, data.command);
     }
 
@@ -80,6 +85,7 @@ export abstract class CommandHandler {
     }
 
     static shuffleHandler(data: DataMessage): void {
+        PlaybackRate.reset();
         shuffle(
             data,
             data.options as PlayRequest,
@@ -88,6 +94,7 @@ export abstract class CommandHandler {
     }
 
     static instantMixHandler(data: DataMessage): void {
+        PlaybackRate.reset();
         instantMix(
             data,
             data.options as PlayRequest,
@@ -109,6 +116,10 @@ export abstract class CommandHandler {
 
     static setSleepTimerHandler(data: DataMessage): void {
         SleepTimer.request(data.options);
+    }
+
+    static setPlaybackRateHandler(data: DataMessage): void {
+        PlaybackRate.request(data.options);
     }
 
     static getQueueHandler(): void {

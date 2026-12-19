@@ -30,6 +30,7 @@ import {
 import type { PreviousItem } from './queueItemOptions';
 import { applyQueueEdit, publishQueue, rejectQueueEdit } from './queueEdits';
 import { trackLoad } from './stopDuringLoad';
+import { PlaybackRate } from './playbackRate';
 import type { ItemIndex, PlayRequest, QueueEditRequest } from '~/types/global';
 
 export interface PlaybackState {
@@ -372,6 +373,13 @@ export abstract class PlaybackManager {
 
         loadRequestData.media = mediaInfo;
         loadRequestData.autoplay = true;
+        // The rate a sender set holds over the queue. Set here, not left to
+        // the framework, which keeps its last rate over a new queue too.
+        loadRequestData.playbackRate = PlaybackRate.forLoad({
+            item,
+            mediaSource,
+            playMethod: mediaInfo.customData?.playMethod
+        });
 
         const startTime = getPlayerStartTime(mediaInfo.customData);
 

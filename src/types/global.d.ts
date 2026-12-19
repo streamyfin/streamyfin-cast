@@ -75,6 +75,11 @@ export interface SleepTimerData {
     remainingSeconds: number | null;
 }
 
+// SetPlaybackRate: the receiver clamps the rate to the range it announces
+export interface PlaybackRateRequest {
+    rate: number;
+}
+
 // Messagebus message
 export interface BusMessage {
     type: BusMessageType;
@@ -143,7 +148,8 @@ export interface DataMessage {
         | SetRepeatModeRequest
         | SeekRequest
         | QueueEditRequest
-        | SleepTimerRequest;
+        | SleepTimerRequest
+        | PlaybackRateRequest;
     command: string;
 }
 

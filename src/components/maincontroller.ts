@@ -37,6 +37,7 @@ import { getQueueItemOptions, type PreviousItem } from './queueItemOptions';
 import { CommandHandler } from './commandHandler';
 import { Capabilities } from './capabilities';
 import { SleepTimer } from './sleepTimer';
+import { PlaybackRate } from './playbackRate';
 import { getMaxBitrateSupport } from './codecSupportHelper';
 import type { BusMessageType, PlayRequest, StreamInfo } from '~/types/global';
 
@@ -48,6 +49,7 @@ PlaybackManager.setPlayerManager(window.playerManager);
 CommandHandler.configure(window.playerManager);
 Capabilities.install(window.playerManager);
 SleepTimer.install(window.playerManager);
+PlaybackRate.install(window.playerManager);
 
 PlaybackManager.resetPlaybackScope();
 

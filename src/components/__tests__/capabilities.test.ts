@@ -28,7 +28,12 @@ vi.mock('../maincontroller', () => ({
     translateItems: vi.fn()
 }));
 vi.mock('../jellyfinActions', () => ({ reportPlaybackProgress: vi.fn() }));
-vi.mock('../playbackManager', () => ({ PlaybackManager: {} }));
+// Nothing loaded, so the playback rate is announced.
+vi.mock('../playbackManager', () => ({
+    PlaybackManager: {
+        playbackState: { item: null, mediaSource: null, playMethod: undefined }
+    }
+}));
 vi.mock('../documentManager', () => ({ DocumentManager: {} }));
 
 interface Answer {
@@ -159,7 +164,7 @@ describe('GetCapabilities', () => {
         }
     );
 
-    test('is answered with the queue edits, the sleep timer and m4b by this receiver', async () => {
+    test('is answered with the queue edits, the sleep timer, m4b and the playback rate by this receiver', async () => {
         const { CommandHandler } = await load();
         const answer = answerOf('an answer with no feature');
 
@@ -173,7 +178,12 @@ describe('GetCapabilities', () => {
                 ...answer,
                 data: {
                     ...answer.data,
-                    features: { m4b: {}, queueEdit: {}, sleepTimer: {} }
+                    features: {
+                        m4b: {},
+                        playbackRate: { max: 2, min: 0.5 },
+                        queueEdit: {},
+                        sleepTimer: {}
+                    }
                 }
             }
         ]);
@@ -213,15 +223,15 @@ describe('a load', () => {
             vectors.request.command
         );
         mocks.sendCustomMessage.mockClear();
-        // A feature that depends on the media loaded.
+        // A feature that depends on the media loaded, gone with this one.
         vi.spyOn(Capabilities, 'getFeatures').mockReturnValue(
-            answerOf('an answer with features').data.features
+            answerOf('an answer with no feature').data.features
         );
         loadComplete?.();
 
         expect(sent()).toEqual([
             {
-                message: answerOf('an answer with features'),
+                message: answerOf('an answer with no feature'),
                 senderId: undefined
             }
         ]);
