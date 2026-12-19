@@ -48,24 +48,58 @@ function readRate(options: unknown): number | null {
 
 /**
  * The playback speed a sender sets. The receiver holds it over the next items
- * of its queue, and a command that starts a new queue goes back to 1: a video
- * cast after a book does not play fast. The media status carries the rate the
- * player plays at, for every sender.
+ * of its queue, and a new queue goes back to 1: a video cast after a book does
+ * not play fast. The media status carries the rate the player plays at, for
+ * every sender.
  */
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 export abstract class PlaybackRate {
     private static playerManager: framework.PlayerManager | undefined;
     // The rate asked for, which every load of the queue starts at.
     private static held = 1;
+    // A command asked for a new queue, and no rate came after it.
+    private static newQueueAt1 = false;
 
     /**
-     * Follow the loads: one that ends at another rate than the one held, as
-     * when a request came while it ran, is put back to it.
+     * Follow the loads, and the standard rate request of the senders.
      * @param playerManager - the player
      */
     static install(playerManager: framework.PlayerManager): void {
         this.playerManager = playerManager;
         this.held = 1;
+        this.newQueueAt1 = false;
+        // A sender's standard media command, a voice command included, is
+        // held as SetPlaybackRate is, and kept off a media whose speed cannot
+        // change.
+        playerManager.setMessageInterceptor(
+            cast.framework.messages.MessageType.SET_PLAYBACK_RATE,
+            (request) => {
+                if (request.customData?.fromReceiver) {
+                    return request;
+                }
+
+                const rate = readRate({
+                    rate:
+                        request.playbackRate ??
+                        (request.relativePlaybackRate ?? Number.NaN) *
+                            playerManager.getPlaybackRate()
+                });
+
+                // The framework refuses it.
+                if (rate === null) {
+                    return request;
+                }
+
+                this.hold(rate);
+                request.playbackRate = this.forLoad(
+                    PlaybackManager.playbackState
+                );
+
+                return request;
+            }
+        );
+        // A safety net: the framework queues a request that comes while a
+        // load runs, and a load that still ends at another rate gets it again.
         playerManager.addEventListener(
             cast.framework.events.EventType.PLAYER_LOAD_COMPLETE,
             () => {
@@ -90,7 +124,7 @@ export abstract class PlaybackRate {
             return;
         }
 
-        this.held = rate;
+        this.hold(rate);
 
         // Nothing loaded: the next load starts at it.
         if (this.playerManager?.getMediaInformation()) {
@@ -99,11 +133,24 @@ export abstract class PlaybackRate {
     }
 
     /**
-     * A command that starts a new queue: its loads start at 1, until the
-     * sender that sent it sets a rate.
+     * PlayNow, Shuffle or InstantMix, as it arrives: the queue it starts goes
+     * back to 1 once it is in place, unless a rate comes first. That is the
+     * sender's SetPlaybackRate after its command, sent before the server
+     * gives the items; the queue that plays keeps its rate meanwhile, and
+     * after a command whose items never come.
      */
-    static reset(): void {
-        this.held = 1;
+    static newQueueAsked(): void {
+        this.newQueueAt1 = true;
+    }
+
+    /**
+     * The queue a command asked for is in place.
+     */
+    static newQueueStarted(): void {
+        if (this.newQueueAt1) {
+            this.newQueueAt1 = false;
+            this.held = 1;
+        }
     }
 
     /**
@@ -126,13 +173,20 @@ export abstract class PlaybackRate {
             : null;
     }
 
+    private static hold(rate: number): void {
+        this.held = rate;
+        this.newQueueAt1 = false;
+    }
+
     // The player has no setter: a rate goes as the request a sender would
-    // send, which the framework answers with a media status.
+    // send, which the framework answers with a media status. Marked, so the
+    // interceptor lets it through: 1 on a live stream is not a rate asked.
     private static send(rate: number): void {
         const request =
             new cast.framework.messages.SetPlaybackRateRequestData();
 
         request.playbackRate = rate;
+        request.customData = { fromReceiver: true };
         this.playerManager?.sendLocalMediaRequest(request);
     }
 }

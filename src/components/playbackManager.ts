@@ -142,6 +142,7 @@ export abstract class PlaybackManager {
 
         this.activePlaylist = options.items;
         this.activePlaylistIndex = options.startIndex ?? 0;
+        PlaybackRate.newQueueStarted();
         this.queueChanged();
 
         console.log('Loaded new playlist:', this.activePlaylist);

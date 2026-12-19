@@ -148,7 +148,8 @@ describe('a load', () => {
 
                 return Promise.resolve();
             },
-            setMediaInformation: vi.fn()
+            setMediaInformation: vi.fn(),
+            setMessageInterceptor: vi.fn()
         } as unknown as framework.PlayerManager;
 
         vi.stubGlobal('cast', {
@@ -157,7 +158,8 @@ describe('a load', () => {
                 messages: {
                     LoadRequestData: class {
                         playbackRate?: number;
-                    }
+                    },
+                    MessageType: { SET_PLAYBACK_RATE: 'SET_PLAYBACK_RATE' }
                 }
             }
         });

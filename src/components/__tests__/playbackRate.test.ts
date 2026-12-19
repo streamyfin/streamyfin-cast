@@ -9,7 +9,28 @@ const FRAMEWORK_RANGE = { max: 2, min: 0.5 };
 
 const mocks = vi.hoisted(() => ({
     // Every message the receiver sent on its channel, in order.
-    sent: [] as BusMessage[]
+    sent: [] as BusMessage[],
+    // The server's answer to the items of a new queue: true gives them.
+    server: Promise.resolve(true),
+    /**
+     * What translateItems, Shuffle and InstantMix do once the server answers:
+     * the new queue replaces the one that plays, or nothing happens.
+     * @param data - the message
+     * @param data.options - its options, the items among them
+     */
+    async startQueue(data: { options: unknown }): Promise<void> {
+        if (!(await mocks.server)) {
+            return;
+        }
+
+        const { PlaybackManager } = await import('../playbackManager');
+
+        await PlaybackManager.playFromOptions(
+            data.options as Parameters<
+                typeof PlaybackManager.playFromOptions
+            >[0]
+        );
+    }
 }));
 
 // vi.mock is hoisted above the imports. The real modules start the receiver
@@ -25,13 +46,23 @@ vi.mock('../../helpers', () => ({
     TicksPerSecond: 10000000
 }));
 vi.mock('../maincontroller', () => ({
-    instantMix: vi.fn(),
+    instantMix: (data: { options: unknown }): Promise<void> =>
+        mocks.startQueue(data),
     onStopPlayerBeforePlaybackDone: (): Promise<void> => Promise.resolve(),
     seek: vi.fn(),
     setAudioStreamIndex: vi.fn(),
     setSubtitleStreamIndex: vi.fn(),
-    shuffle: vi.fn(),
-    translateItems: vi.fn()
+    shuffle: (data: { options: unknown }): Promise<void> =>
+        mocks.startQueue(data),
+    translateItems: async (
+        data: { options: unknown },
+        _options: unknown,
+        method: string
+    ): Promise<void> => {
+        if (method !== 'PlayNext' && method !== 'PlayLast') {
+            await mocks.startQueue(data);
+        }
+    }
 }));
 vi.mock('../jellyfinActions', () => ({
     getLiveStream: vi.fn(),
@@ -44,6 +75,12 @@ vi.mock('../documentManager', () => ({ DocumentManager: {} }));
 vi.mock('../deviceprofileBuilder', () => ({ getDeviceProfile: vi.fn() }));
 
 type Media = Pick<PlaybackState, 'item' | 'mediaSource' | 'playMethod'>;
+interface RateRequest {
+    customData?: Record<string, unknown>;
+    playbackRate?: number;
+    relativePlaybackRate?: number;
+    type: string;
+}
 type Case = (typeof vectors.cases)[number];
 
 const NOTHING_LOADED: Media = {
@@ -81,9 +118,11 @@ const CHANNEL = mediaOf(
 class FakePlayer {
     rate = 1;
     media: object | null = null;
-    // The rate of every SetPlaybackRate request sent to it, in order.
+    // The rate of every SetPlaybackRate request the receiver sent itself, in
+    // order.
     requests: (number | undefined)[] = [];
     private listeners = new Map<string, (() => void)[]>();
+    private interceptor: ((request: RateRequest) => RateRequest) | undefined;
 
     addEventListener(types: string | string[], listener: () => void): void {
         for (const type of Array.isArray(types) ? types : [types]) {
@@ -108,22 +147,41 @@ class FakePlayer {
         return this.rate;
     }
 
-    // As the framework: a rate outside its range is refused, and the status
-    // keeps the rate it had.
-    sendLocalMediaRequest(request: {
-        playbackRate?: number;
-        type: string;
-    }): void {
+    setMessageInterceptor(
+        type: string,
+        interceptor: (request: RateRequest) => RateRequest
+    ): void {
+        expect(type).toBe('SET_PLAYBACK_RATE');
+        this.interceptor = interceptor;
+    }
+
+    stop(): void {
+        this.media = null;
+    }
+
+    sendLocalMediaRequest(request: RateRequest): void {
         expect(request.type).toBe('SET_PLAYBACK_RATE');
         this.requests.push(request.playbackRate);
+        this.handle(request);
+    }
 
-        const rate = request.playbackRate;
+    /**
+     * The standard media command of a sender, a voice command included.
+     * @param request - its rate, given or relative
+     */
+    senderRequest(request: Omit<RateRequest, 'type'>): void {
+        this.handle({ ...request, type: 'SET_PLAYBACK_RATE' });
+    }
 
-        if (
-            typeof rate === 'number' &&
-            rate >= FRAMEWORK_RANGE.min &&
-            rate <= FRAMEWORK_RANGE.max
-        ) {
+    // As the framework: every request goes through the interceptor, and a
+    // rate outside its range is refused, the status keeping the one it had.
+    private handle(given: RateRequest): void {
+        const request = this.interceptor ? this.interceptor(given) : given;
+        const rate =
+            request.playbackRate ??
+            (request.relativePlaybackRate ?? Number.NaN) * this.rate;
+
+        if (rate >= FRAMEWORK_RANGE.min && rate <= FRAMEWORK_RANGE.max) {
             this.rate = rate;
         }
     }
@@ -150,6 +208,7 @@ async function load(): Promise<{
 
     const playerManager = player as unknown as framework.PlayerManager;
 
+    PlaybackManager.setPlayerManager(playerManager);
     CommandHandler.configure(playerManager);
     Capabilities.install(playerManager);
     PlaybackRate.install(playerManager);
@@ -194,13 +253,16 @@ function announcedFeature(): unknown {
 beforeEach(() => {
     vi.resetModules();
     mocks.sent.length = 0;
+    mocks.server = Promise.resolve(true);
     // @ts-expect-error cast is defined globally by the framework, replaced here.
     global.cast = {
         framework: {
             events: { EventType: { PLAYER_LOAD_COMPLETE: LOAD_COMPLETE } },
             messages: {
+                MessageType: { SET_PLAYBACK_RATE: 'SET_PLAYBACK_RATE' },
                 SetPlaybackRateRequestData: class {
                     type = 'SET_PLAYBACK_RATE';
+                    customData?: Record<string, unknown>;
                     playbackRate?: number;
                 }
             }
@@ -377,38 +439,89 @@ describe('the rate held', () => {
         expect(PlaybackRate.forLoad(BOOK)).toBe(1.5);
     });
 
-    test.each(['PlayNow', 'Shuffle', 'InstantMix'])(
-        'goes back to 1 with %s, which starts a new queue',
-        async (command) => {
-            const { CommandHandler, PlaybackManager, PlaybackRate } =
-                await load();
+    describe.each(['PlayNow', 'Shuffle', 'InstantMix'])(
+        'with %s, which starts a new queue',
+        (command) => {
+            const startQueue = (
+                CommandHandler: typeof import('../commandHandler').CommandHandler
+            ): void =>
+                CommandHandler.processMessage(
+                    messageOf({
+                        command,
+                        options: { items: [{ Id: 'next' }] }
+                    }),
+                    command
+                );
 
-            plays(PlaybackManager, BOOK);
-            CommandHandler.processMessage(
-                messageOf({
-                    command: 'SetPlaybackRate',
-                    options: { rate: 1.5 }
-                }),
-                'SetPlaybackRate'
-            );
-            CommandHandler.processMessage(
-                messageOf({ command, options: { items: [{ Id: 'next' }] } }),
-                command
-            );
+            test('goes back to 1 once the queue starts', async () => {
+                const { CommandHandler, PlaybackManager, PlaybackRate } =
+                    await load();
+                let answer: (gives: boolean) => void = () => undefined;
 
-            expect(PlaybackRate.forLoad(BOOK)).toBe(1);
+                mocks.server = new Promise((resolve) => (answer = resolve));
+                plays(PlaybackManager, BOOK);
+                CommandHandler.processMessage(
+                    messageOf({
+                        command: 'SetPlaybackRate',
+                        options: { rate: 1.5 }
+                    }),
+                    'SetPlaybackRate'
+                );
+                startQueue(CommandHandler);
 
-            // The sender's SetPlaybackRate after its PlayNow sets the rate
-            // of the queue it started.
-            CommandHandler.processMessage(
-                messageOf({
-                    command: 'SetPlaybackRate',
-                    options: { rate: 2 }
-                }),
-                'SetPlaybackRate'
-            );
+                // The queue that plays keeps its rate until the server
+                // gives the items.
+                expect(PlaybackRate.forLoad(BOOK)).toBe(1.5);
 
-            expect(PlaybackRate.forLoad(BOOK)).toBe(2);
+                answer(true);
+                await vi.waitFor(() =>
+                    expect(PlaybackRate.forLoad(BOOK)).toBe(1)
+                );
+            });
+
+            test('takes the rate a sender sets after it, before the server answers', async () => {
+                const { CommandHandler, PlaybackManager, PlaybackRate } =
+                    await load();
+                let answer: (gives: boolean) => void = () => undefined;
+
+                mocks.server = new Promise((resolve) => (answer = resolve));
+                plays(PlaybackManager, BOOK);
+                startQueue(CommandHandler);
+                CommandHandler.processMessage(
+                    messageOf({
+                        command: 'SetPlaybackRate',
+                        options: { rate: 2 }
+                    }),
+                    'SetPlaybackRate'
+                );
+                answer(true);
+                // The new queue goes out to the senders once it is in place.
+                await vi.waitFor(() =>
+                    expect(mocks.sent.map((m) => m.type)).toContain('queue')
+                );
+
+                expect(PlaybackRate.forLoad(BOOK)).toBe(2);
+            });
+
+            test('that the server does not give leaves the rate of the queue that plays', async () => {
+                const { CommandHandler, PlaybackManager, PlaybackRate } =
+                    await load();
+
+                mocks.server = Promise.resolve(false);
+                plays(PlaybackManager, BOOK);
+                CommandHandler.processMessage(
+                    messageOf({
+                        command: 'SetPlaybackRate',
+                        options: { rate: 1.5 }
+                    }),
+                    'SetPlaybackRate'
+                );
+                startQueue(CommandHandler);
+                await mocks.server;
+                await Promise.resolve();
+
+                expect(PlaybackRate.forLoad(BOOK)).toBe(1.5);
+            });
         }
     );
 
@@ -433,6 +546,47 @@ describe('the rate held', () => {
         player.fire(LOAD_COMPLETE);
 
         expect(player.requests).toEqual([]);
+    });
+});
+
+describe('a standard SET_PLAYBACK_RATE from a sender', () => {
+    test('is held as SetPlaybackRate is, for the next items', async () => {
+        const { PlaybackManager, PlaybackRate } = await load();
+
+        plays(PlaybackManager, BOOK);
+        player.senderRequest({ playbackRate: 1.5 });
+
+        expect(player.getPlaybackRate()).toBe(1.5);
+        expect(PlaybackRate.forLoad(BOOK)).toBe(1.5);
+
+        player.senderRequest({ relativePlaybackRate: 2 });
+
+        // Clamped as SetPlaybackRate is: 3 would be refused.
+        expect(player.getPlaybackRate()).toBe(2);
+        expect(PlaybackRate.forLoad(BOOK)).toBe(2);
+    });
+
+    test('leaves a live stream at 1', async () => {
+        const { PlaybackManager } = await load();
+
+        plays(PlaybackManager, CHANNEL);
+        player.senderRequest({ playbackRate: 1.5 });
+
+        expect(player.getPlaybackRate()).toBe(1);
+    });
+
+    test('is not what the receiver asks itself: the rate held over a live stream comes back after it', async () => {
+        const { CommandHandler, PlaybackManager, PlaybackRate } = await load();
+
+        plays(PlaybackManager, CHANNEL);
+        CommandHandler.processMessage(
+            messageOf({ command: 'SetPlaybackRate', options: { rate: 1.5 } }),
+            'SetPlaybackRate'
+        );
+        player.fire(LOAD_COMPLETE);
+
+        expect(player.getPlaybackRate()).toBe(1);
+        expect(PlaybackRate.forLoad(BOOK)).toBe(1.5);
     });
 });
 

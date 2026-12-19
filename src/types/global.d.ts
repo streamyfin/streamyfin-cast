@@ -199,6 +199,11 @@ declare global {
 declare module 'chromecast-caf-receiver/cast.framework.messages' {
     // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     interface MediaInformationCustomData extends JellyfinMediaInformationCustomData {}
+
+    interface RequestDataCustomData {
+        // A request the receiver sends itself (sendLocalMediaRequest)
+        fromReceiver?: boolean;
+    }
 }
 
 interface JellyfinMediaInformationCustomData {

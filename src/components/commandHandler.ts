@@ -74,9 +74,7 @@ export abstract class CommandHandler {
     }
 
     static playNowHandler(data: DataMessage): void {
-        // A new queue plays at 1. Before the items are read from the server:
-        // the sender's SetPlaybackRate that follows sets the rate of this one.
-        PlaybackRate.reset();
+        PlaybackRate.newQueueAsked();
         translateItems(data, data.options as PlayRequest, data.command);
     }
 
@@ -85,7 +83,7 @@ export abstract class CommandHandler {
     }
 
     static shuffleHandler(data: DataMessage): void {
-        PlaybackRate.reset();
+        PlaybackRate.newQueueAsked();
         shuffle(
             data,
             data.options as PlayRequest,
@@ -94,7 +92,7 @@ export abstract class CommandHandler {
     }
 
     static instantMixHandler(data: DataMessage): void {
-        PlaybackRate.reset();
+        PlaybackRate.newQueueAsked();
         instantMix(
             data,
             data.options as PlayRequest,
