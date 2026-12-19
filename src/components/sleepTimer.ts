@@ -8,6 +8,9 @@ import { PlaybackManager } from './playbackManager';
 
 const NAMESPACE = 'urn:x-cast:com.connectsdk';
 
+// The longest wait setTimeout takes: past it, it fires at once.
+const LONGEST_WAIT_MS = 2147483647;
+
 type Running =
     | { mode: 'off' }
     // Played time left, as of when the clock last stopped.
@@ -91,9 +94,14 @@ export abstract class SleepTimer {
                 this.startClock();
             }
         });
-        playerManager.addEventListener(events.SEEKING, () => {
-            this.lastPosition = null;
-        });
+        // A seek, or a load: a transcoded stream seeks by loading itself
+        // again from the new place, with no SEEKING.
+        playerManager.addEventListener(
+            [events.SEEKING, events.PLAYER_LOAD_COMPLETE],
+            () => {
+                this.lastPosition = null;
+            }
+        );
         playerManager.addEventListener(events.TIME_UPDATE, () =>
             this.checkPosition()
         );
@@ -183,7 +191,20 @@ export abstract class SleepTimer {
         }
 
         this.playingSince = Date.now();
-        this.wakeUp = setTimeout(() => this.expire(), this.running.leftMs);
+        this.wakeUp = setTimeout(
+            () => this.wakeUpNow(),
+            Math.min(this.running.leftMs, LONGEST_WAIT_MS)
+        );
+    }
+
+    // A wait cut to the longest a timer takes goes on from where it is.
+    private static wakeUpNow(): void {
+        if (this.leftMs() > 0) {
+            this.stopClock();
+            this.startClock();
+        } else {
+            this.expire();
+        }
     }
 
     private static stopClock(): void {

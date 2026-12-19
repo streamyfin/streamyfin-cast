@@ -344,6 +344,30 @@ describe('the sleep timer', () => {
         expect(player.stops).toEqual([]);
     });
 
+    // A transcoded stream seeks by loading itself again from the new place:
+    // no SEEKING then, the item's load completes there.
+    test('is not tripped by a seek that reloads the stream past its position', async () => {
+        await set({ mode: 'position', positionSeconds: 90 });
+        play(20);
+        mocks.position = 120;
+        player.fire('PLAYER_LOAD_COMPLETE');
+        play(10);
+
+        expect(player.stops).toEqual([]);
+    });
+
+    // setTimeout takes no wait past 2^31 - 1 ms (about 24.8 days): it would
+    // fire at once.
+    test('a duration past the longest wait of a timer still waits', async () => {
+        await set({ mode: 'duration', seconds: 3000000 });
+        play(5);
+
+        expect(player.stops).toEqual([]);
+        expect(published().map((m) => m.data)).toEqual([
+            { expired: false, mode: 'duration', remainingSeconds: 3000000 }
+        ]);
+    });
+
     test('a position stops the item it was set on only', async () => {
         await set({ mode: 'position', positionSeconds: 90 });
         play(20);
