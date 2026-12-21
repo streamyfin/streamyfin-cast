@@ -1,7 +1,7 @@
 import {
     broadcastToMessageBus,
     getReportingParams,
-    TicksPerSecond
+    secondsToTicks
 } from '../helpers';
 import type {
     DataMessage,
@@ -167,7 +167,7 @@ export abstract class CommandHandler {
     static SeekHandler(data: DataMessage): void {
         seek(
             PlaybackManager.playbackState,
-            (data.options as SeekRequest).position * TicksPerSecond
+            secondsToTicks((data.options as SeekRequest).position)
         );
     }
 

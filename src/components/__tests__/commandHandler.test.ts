@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../helpers', () => ({
     broadcastToMessageBus: mocks.broadcastToMessageBus,
     getReportingParams: (): object => ({}),
-    TicksPerSecond: 10000000
+    secondsToTicks: vi.fn()
 }));
 vi.mock('../maincontroller', () => ({
     instantMix: vi.fn(),
