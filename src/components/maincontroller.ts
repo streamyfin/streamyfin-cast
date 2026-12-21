@@ -390,6 +390,14 @@ export function processMessage(data: any): void {
 
     data.options = data.options ?? {};
 
+    // A question changes nothing: a phone that joins asks what the TV can do,
+    // and the TV plays on for the account, and at the cap, it had.
+    if (data.command === 'GetCapabilities') {
+        CommandHandler.processMessage(data, data.command);
+
+        return;
+    }
+
     // Items will have properties - Id, Name, Type, MediaType, IsFolder
 
     JellyfinApi.setServerInfo(
