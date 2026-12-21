@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => {
     return {
         commandProcess: vi.fn(),
         connectionError: vi.fn(),
+        // No sleep timer ends with the item, unless a test says so.
+        endsWithItem: vi.fn((): boolean => false),
         getItem: vi.fn(),
         getReportingParams: vi.fn(),
         getUser: vi.fn(),
@@ -136,6 +138,9 @@ vi.mock('../commandHandler', () => ({
                 key === 'processMessage' ? mocks.commandProcess : mocks.stub
         }
     )
+}));
+vi.mock('../sleepTimer', () => ({
+    SleepTimer: { endsWithItem: mocks.endsWithItem, install: vi.fn() }
 }));
 vi.mock('../codecSupportHelper', () => ({
     getMaxBitrateSupport: (): number => 0
@@ -355,6 +360,26 @@ describe('a media that plays to its end', () => {
             expect(mocks.onStop).toHaveBeenCalledTimes(idleScreens);
         }
     );
+
+    test('loads nothing after it when the sleep timer ends with it', async () => {
+        mocks.playNextItem.mockImplementation(playNext);
+        mocks.endsWithItem.mockReturnValueOnce(true);
+
+        onEnded();
+        await onMediaFinished({
+            currentMediaTime: 150,
+            endedReason: 'END_OF_STREAM'
+        });
+
+        expect(mocks.playNextItem).not.toHaveBeenCalled();
+        // Its stop is reported as any end's, then the receiver rests.
+        expect(mocks.reportPlaybackStopped).toHaveBeenCalledTimes(1);
+        expect(mocks.reportPlaybackStopped).toHaveBeenCalledWith(
+            expect.objectContaining({ itemId: 'ended' }),
+            expect.objectContaining({ PlaySessionId: session })
+        );
+        expect(mocks.onStop).toHaveBeenCalledTimes(1);
+    });
 
     test('is reported once when MEDIA_FINISHED comes before ENDED', async () => {
         mocks.playNextItem.mockImplementation(playNext);

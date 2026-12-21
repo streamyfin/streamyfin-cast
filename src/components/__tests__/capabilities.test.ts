@@ -159,7 +159,7 @@ describe('GetCapabilities', () => {
         }
     );
 
-    test('is answered with the queue edits by this receiver', async () => {
+    test('is answered with the queue edits and the sleep timer by this receiver', async () => {
         const { CommandHandler } = await load();
         const answer = answerOf('an answer with no feature');
 
@@ -169,7 +169,13 @@ describe('GetCapabilities', () => {
         );
 
         expect(sent().map((s) => s.message)).toEqual([
-            { ...answer, data: { ...answer.data, features: { queueEdit: {} } } }
+            {
+                ...answer,
+                data: {
+                    ...answer.data,
+                    features: { queueEdit: {}, sleepTimer: {} }
+                }
+            }
         ]);
     });
 

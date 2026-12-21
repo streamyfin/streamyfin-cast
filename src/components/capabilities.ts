@@ -23,8 +23,12 @@ export abstract class Capabilities {
      * @returns one key per function
      */
     static getFeatures(): Features {
-        // GetQueue, QueueInsertNext, QueueRemove and QueueMove
-        return { queueEdit: {} };
+        return {
+            // GetQueue, QueueInsertNext, QueueRemove and QueueMove
+            queueEdit: {},
+            // SetSleepTimer
+            sleepTimer: {}
+        };
     }
 
     /**
