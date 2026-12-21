@@ -24,12 +24,14 @@ import {
 import { reportPlaybackProgress } from './jellyfinActions';
 import { PlaybackManager } from './playbackManager';
 import { DocumentManager } from './documentManager';
+import { Capabilities } from './capabilities';
 
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class
 export abstract class CommandHandler {
     private static playerManager: framework.PlayerManager;
     private static supportedCommands: SupportedCommands = {
         DisplayContent: CommandHandler.displayContentHandler,
+        GetCapabilities: CommandHandler.getCapabilitiesHandler,
         Identify: CommandHandler.IdentifyHandler,
         InstantMix: CommandHandler.instantMixHandler,
         Mute: CommandHandler.MuteHandler,
@@ -90,6 +92,10 @@ export abstract class CommandHandler {
         if (PlaybackManager.isIdle()) {
             DocumentManager.showItemId((data.options as DisplayRequest).ItemId);
         }
+    }
+
+    static getCapabilitiesHandler(): void {
+        Capabilities.announce();
     }
 
     static nextTrackHandler(): void {

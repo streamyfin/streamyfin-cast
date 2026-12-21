@@ -35,6 +35,7 @@ import { JellyfinApi } from './jellyfinApi';
 import { PlaybackManager, type PlaybackState } from './playbackManager';
 import { getQueueItemOptions, type PreviousItem } from './queueItemOptions';
 import { CommandHandler } from './commandHandler';
+import { Capabilities } from './capabilities';
 import { getMaxBitrateSupport } from './codecSupportHelper';
 import type { BusMessageType, PlayRequest, StreamInfo } from '~/types/global';
 
@@ -44,6 +45,7 @@ window.playerManager = window.castReceiverContext.getPlayerManager();
 PlaybackManager.setPlayerManager(window.playerManager);
 
 CommandHandler.configure(window.playerManager);
+Capabilities.install(window.playerManager);
 
 PlaybackManager.resetPlaybackScope();
 
@@ -387,6 +389,14 @@ export function processMessage(data: any): void {
     }
 
     data.options = data.options ?? {};
+
+    // A question changes nothing: a phone that joins asks what the TV can do,
+    // and the TV plays on for the account, and at the cap, it had.
+    if (data.command === 'GetCapabilities') {
+        CommandHandler.processMessage(data, data.command);
+
+        return;
+    }
 
     // Items will have properties - Id, Name, Type, MediaType, IsFolder
 
