@@ -75,6 +75,11 @@ export interface SleepTimerData {
     remainingSeconds: number | null;
 }
 
+// SetPlaybackRate: the receiver clamps the rate to the range it announces
+export interface PlaybackRateRequest {
+    rate: number;
+}
+
 // Messagebus message
 export interface BusMessage {
     type: BusMessageType;
@@ -143,7 +148,8 @@ export interface DataMessage {
         | SetRepeatModeRequest
         | SeekRequest
         | QueueEditRequest
-        | SleepTimerRequest;
+        | SleepTimerRequest
+        | PlaybackRateRequest;
     command: string;
 }
 
@@ -193,6 +199,11 @@ declare global {
 declare module 'chromecast-caf-receiver/cast.framework.messages' {
     // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     interface MediaInformationCustomData extends JellyfinMediaInformationCustomData {}
+
+    interface RequestDataCustomData {
+        // A request the receiver sends itself (sendLocalMediaRequest)
+        fromReceiver?: boolean;
+    }
 }
 
 interface JellyfinMediaInformationCustomData {

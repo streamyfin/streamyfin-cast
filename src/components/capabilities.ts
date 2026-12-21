@@ -1,5 +1,6 @@
 import { version as packageVersion } from '../../package.json';
 import type { BusMessage, Features } from '../types/global';
+import { PlaybackRate } from './playbackRate';
 
 const NAMESPACE = 'urn:x-cast:com.connectsdk';
 
@@ -23,10 +24,15 @@ export abstract class Capabilities {
      * @returns one key per function
      */
     static getFeatures(): Features {
+        const playbackRate = PlaybackRate.feature();
+
         return {
             // AAC in an m4b plays directly (deviceprofileBuilder): a sender
             // keeps such a book on the phone until a receiver says so.
             m4b: {},
+            // SetPlaybackRate and its range, left out for a media whose speed
+            // cannot change: a load that changes it sends the answer again.
+            ...(playbackRate ? { playbackRate } : {}),
             // GetQueue, QueueInsertNext, QueueRemove and QueueMove
             queueEdit: {},
             // SetSleepTimer
