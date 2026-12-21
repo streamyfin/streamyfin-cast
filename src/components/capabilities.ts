@@ -24,6 +24,9 @@ export abstract class Capabilities {
      */
     static getFeatures(): Features {
         return {
+            // AAC in an m4b plays directly (deviceprofileBuilder): a sender
+            // keeps such a book on the phone until a receiver says so.
+            m4b: {},
             // GetQueue, QueueInsertNext, QueueRemove and QueueMove
             queueEdit: {},
             // SetSleepTimer

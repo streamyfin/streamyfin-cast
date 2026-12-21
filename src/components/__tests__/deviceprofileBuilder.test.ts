@@ -276,6 +276,22 @@ describe('direct play profiles', () => {
             );
         }
     });
+
+    // The server reports an m4b as its own container, not as an m4a.
+    test.each(['m4a', 'm4b'])(
+        'direct plays AAC in an %s container',
+        async (container) => {
+            const profile = await buildProfile({});
+            const directPlayed = (profile.DirectPlayProfiles ?? []).filter(
+                (p) =>
+                    p.Type === 'Audio' &&
+                    (p.Container ?? '').split(',').includes(container) &&
+                    (p.AudioCodec ?? '').split(',').includes('aac')
+            );
+
+            expect(directPlayed).toHaveLength(1);
+        }
+    );
 });
 
 describe('video profile conditions', () => {
