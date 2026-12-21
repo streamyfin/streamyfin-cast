@@ -4,6 +4,7 @@ import {
     onMediaElementVolumeChange,
     onMediaFinished,
     onStopPlayerBeforePlaybackDone,
+    processMessage,
     translateItems
 } from '../maincontroller';
 import type { PreviousItem } from '../queueItemOptions';
@@ -38,11 +39,17 @@ const mocks = vi.hoisted(() => {
     global.window = stub;
 
     // No sender has named a server yet, unless a test says so.
-    const jellyfinApi: { jellyfinApi: unknown; serverAddress?: string } = {
-        jellyfinApi: undefined
+    const jellyfinApi: {
+        jellyfinApi: unknown;
+        serverAddress?: string;
+        setServerInfo: (...args: unknown[]) => void;
+    } = {
+        jellyfinApi: undefined,
+        setServerInfo: vi.fn()
     };
 
     return {
+        commandProcess: vi.fn(),
         connectionError: vi.fn(),
         // No sleep timer ends with the item, unless a test says so.
         endsWithItem: vi.fn((): boolean => false),
@@ -76,6 +83,7 @@ vi.mock('../../helpers', () => ({
     getStopPositionTicks: vi.fn(),
     getStreamByIndex: vi.fn(),
     getUser: mocks.getUser,
+    nextMaxBitrate: (_data: unknown, current: unknown): unknown => current,
     TicksPerSecond: 10000000,
     ticksToSeconds: vi.fn(),
     translateRequestedItems: mocks.translateRequestedItems
@@ -122,7 +130,15 @@ vi.mock('../stopDuringLoad', () => ({
     wasStoppedDuringLoad: (playSessionId?: string | null): boolean =>
         !!playSessionId && mocks.stoppedDuringLoad.has(playSessionId)
 }));
-vi.mock('../commandHandler', () => ({ CommandHandler: mocks.stub }));
+vi.mock('../commandHandler', () => ({
+    CommandHandler: new Proxy(
+        {},
+        {
+            get: (_target, key): unknown =>
+                key === 'processMessage' ? mocks.commandProcess : mocks.stub
+        }
+    )
+}));
 vi.mock('../sleepTimer', () => ({
     SleepTimer: { endsWithItem: mocks.endsWithItem, install: vi.fn() }
 }));
@@ -141,6 +157,28 @@ beforeEach(() => {
     // In place: the mocked module holds this very object.
     mocks.jellyfinApi.jellyfinApi = undefined;
     delete mocks.jellyfinApi.serverAddress;
+});
+
+describe('a question a sender asks', () => {
+    // A second phone, on another account, asks what the TV can do as it
+    // joins: the TV plays on for the account that sent its queue.
+    test('GetCapabilities is answered with the TV left on the account it plays for', () => {
+        processMessage({
+            accessToken: 'token-b',
+            command: 'GetCapabilities',
+            maxBitrate: 1000000,
+            options: {},
+            serverAddress: 'https://b.example',
+            userId: 'user-b'
+        });
+
+        expect(mocks.jellyfinApi.setServerInfo).not.toHaveBeenCalled();
+        expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
+        expect(mocks.commandProcess).toHaveBeenCalledWith(
+            expect.objectContaining({ command: 'GetCapabilities' }),
+            'GetCapabilities'
+        );
+    });
 });
 
 describe('a server the receiver cannot reach', () => {
