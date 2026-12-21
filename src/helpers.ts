@@ -70,7 +70,7 @@ function streamTimeToPositionTicks(
     state: PlaybackState,
     seconds: number
 ): number {
-    let positionTicks = seconds * TicksPerSecond;
+    let positionTicks = secondsToTicks(seconds);
     const mediaInformation = window.playerManager.getMediaInformation();
 
     // A stream the receiver cannot seek in begins at the start position.
@@ -892,6 +892,17 @@ export function nextMaxBitrate(
  */
 export function ticksToSeconds(ticks: number): number {
     return ticks / TicksPerSecond;
+}
+
+/**
+ * Convert seconds to ticks.
+ * The server rejects a tick count that is not a whole number with a 400, and
+ * most times in seconds do not give one.
+ * @param seconds - number of seconds to convert
+ * @returns whole number of ticks
+ */
+export function secondsToTicks(seconds: number): number {
+    return Math.round(seconds * TicksPerSecond);
 }
 
 /**
