@@ -159,8 +159,9 @@ describe('GetCapabilities', () => {
         }
     );
 
-    test('is answered with no feature by this receiver so far', async () => {
+    test('is answered with the queue edits by this receiver', async () => {
         const { CommandHandler } = await load();
+        const answer = answerOf('an answer with no feature');
 
         CommandHandler.processMessage(
             message(vectors.request.command),
@@ -168,7 +169,7 @@ describe('GetCapabilities', () => {
         );
 
         expect(sent().map((s) => s.message)).toEqual([
-            answerOf('an answer with no feature')
+            { ...answer, data: { ...answer.data, features: { queueEdit: {} } } }
         ]);
     });
 

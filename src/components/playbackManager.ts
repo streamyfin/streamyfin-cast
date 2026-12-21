@@ -28,8 +28,9 @@ import {
     createMediaInformation
 } from './maincontroller';
 import type { PreviousItem } from './queueItemOptions';
+import { applyQueueEdit, publishQueue, rejectQueueEdit } from './queueEdits';
 import { trackLoad } from './stopDuringLoad';
-import type { ItemIndex, PlayRequest } from '~/types/global';
+import type { ItemIndex, PlayRequest, QueueEditRequest } from '~/types/global';
 
 export interface PlaybackState {
     startPositionTicks: number;
@@ -61,6 +62,9 @@ export abstract class PlaybackManager {
     private static playerManager: framework.PlayerManager;
     private static activePlaylist: BaseItemDto[];
     private static activePlaylistIndex: number;
+    // Counts changes of the items, for an edit to say which queue it was
+    // computed on. A new index alone keeps it: an edit names its items.
+    private static queueVersion = 0;
 
     static playbackState: PlaybackState = {
         audioStreamIndex: null,
@@ -85,7 +89,9 @@ export abstract class PlaybackManager {
     static setPlayerManager(playerManager: framework.PlayerManager): void {
         // Parameters
         this.playerManager = playerManager;
-        this.resetPlaylist();
+        // Nothing to publish: no sender is there yet.
+        this.activePlaylistIndex = -1;
+        this.activePlaylist = [];
     }
 
     /* This is used to check if we can switch to
@@ -135,6 +141,7 @@ export abstract class PlaybackManager {
 
         this.activePlaylist = options.items;
         this.activePlaylistIndex = options.startIndex ?? 0;
+        this.queueChanged();
 
         console.log('Loaded new playlist:', this.activePlaylist);
 
@@ -143,14 +150,64 @@ export abstract class PlaybackManager {
         return this.playItem(options, stopPlayer);
     }
 
-    // add item to playlist
-    static enqueue(item: BaseItemDto): void {
-        this.activePlaylist.push(item);
+    // add items at the end of the playlist, for PlayNext and PlayLast alike
+    static enqueue(items: BaseItemDto[]): void {
+        this.activePlaylist.push(...items);
+        this.queueChanged();
     }
 
     static resetPlaylist(): void {
         this.activePlaylistIndex = -1;
         this.activePlaylist = [];
+        this.queueChanged();
+    }
+
+    /**
+     * Tell every sender the queue as it is.
+     */
+    static publishQueue(): void {
+        publishQueue(this.queueVersion, {
+            index: this.activePlaylistIndex,
+            items: this.activePlaylist
+        });
+    }
+
+    private static queueChanged(): void {
+        this.queueVersion++;
+        this.publishQueue();
+    }
+
+    /**
+     * Apply an edit a sender computed on the queue it was last sent. One
+     * computed on another version, or that names no such place, is refused,
+     * and the queue goes out again for the sender to follow.
+     * @param command - QueueInsertNext, QueueRemove or QueueMove
+     * @param options - the edit, with the version it was computed on
+     */
+    static editQueue(command: string, options: QueueEditRequest): void {
+        if (options.baseVersion !== this.queueVersion) {
+            rejectQueueEdit(this.queueVersion, 'stale');
+            this.publishQueue();
+
+            return;
+        }
+
+        const edited = applyQueueEdit(
+            { index: this.activePlaylistIndex, items: this.activePlaylist },
+            command,
+            options
+        );
+
+        if (edited === 'range') {
+            rejectQueueEdit(this.queueVersion, 'range');
+            this.publishQueue();
+
+            return;
+        }
+
+        this.activePlaylist = edited.items;
+        this.activePlaylistIndex = edited.index;
+        this.queueChanged();
     }
 
     // If there are items in the queue after the current one
@@ -176,7 +233,14 @@ export abstract class PlaybackManager {
         const nextItemInfo = this.getNextPlaybackItemInfo();
 
         if (nextItemInfo) {
+            const moved = nextItemInfo.index !== this.activePlaylistIndex;
+
             this.activePlaylistIndex = nextItemInfo.index;
+
+            if (moved) {
+                this.publishQueue();
+            }
+
             this.playItem({ items: [] }, stopPlayer, previous);
 
             return true;
@@ -188,6 +252,7 @@ export abstract class PlaybackManager {
     static playPreviousItem(): boolean {
         if (this.activePlaylist && this.activePlaylistIndex > 0) {
             this.activePlaylistIndex--;
+            this.publishQueue();
             this.playItem({ items: [] }, true, { ...this.playbackState });
 
             return true;
