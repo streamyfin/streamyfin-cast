@@ -124,14 +124,14 @@ body {
 .itemProgressBar::-webkit-progress-value {
     border-radius: 0;
     background-image: none;
-    background-color: #52b54b;
+    background-color: #9334e9;
 }
 
 /* Polyfill */
 .itemProgressBar[aria-valuenow]::before {
     border-radius: 0;
     background-image: none;
-    background-color: #52b54b;
+    background-color: #9334e9;
 }
 
 .itemProgressBar {
