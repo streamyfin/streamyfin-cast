@@ -59,6 +59,8 @@ npm run build
 npm run lint
 ```
 
+The script tests also need `jq` and `sha256sum` on your machine.
+
 [`CONTRIBUTING.md`](CONTRIBUTING.md) explains the rest, and how to try a build on a real device.
 
 ## Questions and bugs
