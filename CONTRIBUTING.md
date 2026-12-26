@@ -43,6 +43,7 @@ the TV reports to the server.
 
 Branch from `main` and open the pull request against it. The `Build` workflow tests, builds and lints a pull
 request, and deploys nothing. Run `npm run test -- --run`, `npm run test:scripts`, `npm run build` and
-`npm run lint` before you push. A commit message is one sentence in the imperative, without a prefix. Commits
-are signed. Once merged, a change is online on the beta channel a few minutes later: `RELEASING.md` has the
-rest.
+`npm run lint` before you push. The title of a pull request follows Conventional Commits
+(`fix(player): keep the volume of the sender`), in the imperative: the squash merge puts it on `main`. When a
+pull request has a single commit, its message follows the same form. Commits are signed. Once merged, a
+change is online on the beta channel a few minutes later: `RELEASING.md` has the rest.
