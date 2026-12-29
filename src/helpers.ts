@@ -28,6 +28,7 @@ import type {
     TvShowMediaMetadata
 } from 'chromecast-caf-receiver/cast.framework.messages';
 import { JellyfinApi } from './components/jellyfinApi';
+import { playedPosition } from './components/resumedPosition';
 import {
     PlaybackManager,
     type PlaybackState
@@ -70,7 +71,7 @@ function streamTimeToPositionTicks(
     state: PlaybackState,
     seconds: number
 ): number {
-    let positionTicks = secondsToTicks(seconds);
+    let positionTicks = secondsToTicks(playedPosition(seconds));
     const mediaInformation = window.playerManager.getMediaInformation();
 
     // A stream the receiver cannot seek in begins at the start position.
