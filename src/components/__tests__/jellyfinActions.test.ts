@@ -66,9 +66,23 @@ test('another play session reports its progress as usual', async () => {
     const { reportPlaybackProgress } = await import('../jellyfinActions');
 
     mocks.stoppedDuringLoad.add('stopped');
-    await reportPlaybackProgress(state, { PlaySessionId: 'playing' });
+    await reportPlaybackProgress(state, {
+        ItemId: 'itemId',
+        PlaySessionId: 'playing'
+    });
 
     expect(mocks.reportPlaybackProgress).toHaveBeenCalledTimes(1);
+    expect(mocks.broadcast).toHaveBeenCalledTimes(1);
+});
+
+// ENDED clears the item, then the player fires its pause: the next item has not
+// loaded yet, and the server refuses a report that names none.
+test('a progress without an item is told to the sender, not to the server', async () => {
+    const { reportPlaybackProgress } = await import('../jellyfinActions');
+
+    await reportPlaybackProgress(state, { ItemId: '', PlaySessionId: '' });
+
+    expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
     expect(mocks.broadcast).toHaveBeenCalledTimes(1);
 });
 
