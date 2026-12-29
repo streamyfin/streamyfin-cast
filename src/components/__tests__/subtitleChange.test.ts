@@ -87,11 +87,15 @@ const mocks = vi.hoisted(() => {
                   tracks?: Track[];
               }
             | undefined,
-        onLoadComplete: (): void => player.emit('PLAYER_LOAD_COMPLETE'),
+        onLoadComplete: (): void => {
+            player.emit('PLAYER_LOAD_COMPLETE');
+            player.settleLoad();
+        },
         // A message on the media channel, as it arrives.
         onMediaMessage: undefined as
             ((event: { data: object }) => void) | undefined,
-        seconds: 60
+        seconds: 60,
+        settleLoad: (): void => undefined
     };
 
     const playerManager = stubWith({
@@ -118,7 +122,10 @@ const mocks = vi.hoisted(() => {
         load: (request: { media: typeof player.media }): Promise<void> => {
             player.media = request.media;
 
-            return Promise.resolve();
+            // Over once the media has loaded, see onLoadComplete.
+            return new Promise((resolve) => {
+                player.settleLoad = resolve;
+            });
         },
         seek: (seconds: number): void => {
             player.seconds = seconds;
@@ -909,6 +916,20 @@ describe('what happens while the new stream loads', () => {
         );
     });
 
+    // The framework finishes the media replaced, then its element aborts.
+    test('the media replaced does not bring the idle screen back', async () => {
+        // With nothing after it: an item to come keeps that screen away.
+        PlaybackManager.resetPlaylist();
+        await onMediaFinished({
+            currentMediaTime: 60,
+            endedReason: 'INTERRUPTED'
+        });
+        mocks.setAppStatus.mockClear();
+        mocks.player.emit('ABORT');
+
+        expect(mocks.setAppStatus).not.toHaveBeenCalled();
+    });
+
     // The player finishes no media for a load it had barely begun.
     test.each(['PAUSE', 'PLAY'])(
         'a %s is reported once it has loaded, with no media finished',
@@ -927,6 +948,15 @@ describe('what happens while the new stream loads', () => {
 });
 
 describe('a media whose stream does not change', () => {
+    test('leaves the idle screen when it aborts', async () => {
+        PlaybackManager.resetPlaylist();
+        await playWith(TEXT);
+        await answersHandled();
+        mocks.player.emit('ABORT');
+
+        expect(mocks.setAppStatus).toHaveBeenLastCalledWith(AppStatus.Waiting);
+    });
+
     test.each(['PAUSE', 'PLAY'])('has its %s reported', async (type) => {
         await playWith(TEXT);
         mocks.reportPlaybackProgress.mockClear();

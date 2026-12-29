@@ -30,7 +30,11 @@ import {
 } from './jellyfinActions';
 import { getDeviceProfile } from './deviceprofileBuilder';
 import { reportStopOnExit } from './exitReport';
-import { installStopDuringLoad, wasStoppedDuringLoad } from './stopDuringLoad';
+import {
+    installStopDuringLoad,
+    isLoading,
+    wasStoppedDuringLoad
+} from './stopDuringLoad';
 import { JellyfinApi } from './jellyfinApi';
 import { PlaybackManager, type PlaybackState } from './playbackManager';
 import { getQueueItemOptions, type PreviousItem } from './queueItemOptions';
@@ -319,7 +323,13 @@ window.playerManager.addEventListener(
 
 window.playerManager.addEventListener(
     cast.framework.events.EventType.ABORT,
-    defaultOnStop
+    (): void => {
+        // The media replaced aborts too: the idle screen would stay over the
+        // one that loads.
+        if (!isLoading()) {
+            defaultOnStop();
+        }
+    }
 );
 
 /**

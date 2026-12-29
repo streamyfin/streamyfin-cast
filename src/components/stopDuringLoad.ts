@@ -43,6 +43,14 @@ async function untilLoaded(
 }
 
 /**
+ * Whether the player loads a media.
+ * @returns true until the load is over
+ */
+export function isLoading(): boolean {
+    return loadingPlaySessionId !== '';
+}
+
+/**
  * Whether the stop of a play session was reported during its load. Nothing
  * else is reported for it then: a progress report would show it playing on
  * the server again, with no stop to follow.
