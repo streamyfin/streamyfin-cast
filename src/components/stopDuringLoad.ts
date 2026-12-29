@@ -1,4 +1,5 @@
 import type { PlaybackState } from './playbackManager';
+import { dropStreamChange } from './streamChange';
 
 const MEDIA_NAMESPACE = 'urn:x-cast:com.google.cast.media';
 
@@ -74,6 +75,9 @@ export function installStopDuringLoad(
         if ((event.data as { type?: string } | undefined)?.type !== 'STOP') {
             return;
         }
+
+        // No stream asked for before the stop may start after it.
+        dropStreamChange();
 
         const state = getState();
 

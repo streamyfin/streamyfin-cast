@@ -9,6 +9,7 @@ import { AppStatus } from '../types/appStatus';
 import {
     broadcastConnectionErrorMessage,
     createStreamInfo,
+    getCurrentPositionTicks,
     getPlayerStartTime
 } from '../helpers';
 import { DocumentManager } from './documentManager';
@@ -30,6 +31,11 @@ import {
 import type { PreviousItem } from './queueItemOptions';
 import { applyQueueEdit, publishQueue, rejectQueueEdit } from './queueEdits';
 import { trackLoad } from './stopDuringLoad';
+import {
+    dropStreamChange,
+    isStreamChangeWanted,
+    type StreamChange
+} from './streamChange';
 import { PlaybackRate } from './playbackRate';
 import type { ItemIndex, PlayRequest, QueueEditRequest } from '~/types/global';
 
@@ -285,14 +291,18 @@ export abstract class PlaybackManager {
      * Would set private, but some refactorings need to happen first.
      * @param item - the item
      * @param options - how to play it
-     * @param isCurrent - whether this stream is still the one wanted, once the server has answered
+     * @param change - the change of the media in the player it is for, if any: it may no longer be wanted once the server has answered
      * @returns once it is loading, or refused
      */
     static async playItemInternal(
         item: BaseItemDto,
         options: PlayRequest,
-        isCurrent: () => boolean = (): boolean => true
+        change?: StreamChange
     ): Promise<void> {
+        const isWanted = (): boolean =>
+            !change ||
+            isStreamChangeWanted(change, this.playbackState.playSessionId);
+
         DocumentManager.setAppStatus(AppStatus.Loading);
 
         const maxBitrate = await getMaxBitrate();
@@ -312,14 +322,14 @@ export abstract class PlaybackManager {
             );
         } catch {
             // Stop here: the stream check below would add a NoCompatibleStream.
-            if (isCurrent()) {
+            if (isWanted()) {
                 broadcastConnectionErrorMessage();
             }
 
             return;
         }
 
-        if (!isCurrent()) {
+        if (!isWanted()) {
             return;
         }
 
@@ -356,12 +366,13 @@ export abstract class PlaybackManager {
         }
 
         // Opening a live stream took time too.
-        if (playbackInfo.PlaySessionId && isCurrent()) {
+        if (playbackInfo.PlaySessionId && isWanted()) {
             this.playMediaSource(
                 playbackInfo.PlaySessionId,
                 item,
                 itemToPlay,
-                options
+                options,
+                change
             );
         }
     }
@@ -370,15 +381,27 @@ export abstract class PlaybackManager {
         playSessionId: string,
         item: BaseItemDto,
         mediaSource: MediaSourceInfo,
-        options: PlayRequest
+        options: PlayRequest,
+        change?: StreamChange
     ): void {
         DocumentManager.setAppStatus(AppStatus.Loading);
 
-        const streamInfo = createStreamInfo(
+        let streamInfo = createStreamInfo(
             item,
             mediaSource,
             options.startPositionTicks ?? null
         );
+
+        // The media played on, or was moved, since the request. Only a stream
+        // the server starts at the position asked for has to start there.
+        if (change && streamInfo.canClientSeek) {
+            streamInfo = createStreamInfo(
+                item,
+                mediaSource,
+                change.positionTicks ??
+                    getCurrentPositionTicks(this.playbackState)
+            );
+        }
 
         const mediaInfo = createMediaInformation(
             playSessionId,
@@ -403,13 +426,13 @@ export abstract class PlaybackManager {
             loadRequestData.currentTime = startTime;
         }
 
-        const isChangingStream = this.playbackState.isChangingStream;
-
         if (mediaInfo.customData) {
             load(mediaInfo.customData, item);
         }
 
-        this.playbackState.isChangingStream = isChangingStream;
+        // From here to the end of the load, the events of the media replaced
+        // are not those of the new one.
+        this.playbackState.isChangingStream = change !== undefined;
         // Its promise settles when the load is over: a STOP meanwhile waits.
         trackLoad(playSessionId, this.playerManager.load(loadRequestData));
 
@@ -433,6 +456,7 @@ export abstract class PlaybackManager {
      * stop playback, as requested by the client
      */
     static stop(): void {
+        dropStreamChange();
         this.playerManager.stop();
         // onStop will be called when playback comes to a halt.
     }

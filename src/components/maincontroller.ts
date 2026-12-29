@@ -39,6 +39,13 @@ import { Capabilities } from './capabilities';
 import { SleepTimer } from './sleepTimer';
 import { PlaybackRate } from './playbackRate';
 import { installResumedPosition } from './resumedPosition';
+import {
+    dropStreamChange,
+    isStreamChangePending,
+    isStreamChangeWanted,
+    replaceStreamChange,
+    type StreamChange
+} from './streamChange';
 import { getMaxBitrateSupport } from './codecSupportHelper';
 import type { BusMessageType, PlayRequest, StreamInfo } from '~/types/global';
 
@@ -256,6 +263,9 @@ export async function onMediaFinished(
         return;
     }
 
+    // The media is over: a change still waiting has nothing left to change.
+    dropStreamChange();
+
     // Its stop was reported as it arrived, during the load. The load went on
     // requesting its stream after that, and the server may have started a
     // transcode for it: only a stop report ended that one before.
@@ -355,14 +365,16 @@ window.playerManager.addEventListener(
     }
 );
 
-// Set the active subtitle track once the player has loaded
+// Set the active subtitle track once the player has loaded: the one picked
+// last, which may have been during the load.
 window.playerManager.addEventListener(
     cast.framework.events.EventType.PLAYER_LOAD_COMPLETE,
     () => {
-        setTextTrack(
-            window.playerManager.getMediaInformation()?.customData
-                ?.subtitleStreamIndex ?? null
-        );
+        const playbackState = PlaybackManager.playbackState;
+
+        // A load cancelled early by another finishes no media to clear it.
+        playbackState.isChangingStream = false;
+        setTextTrack(playbackState.subtitleStreamIndex);
     }
 );
 
@@ -484,13 +496,6 @@ export function reportEvent(
     );
 }
 
-// The last change of stream asked for, until the server has answered it. Only
-// this one may load: an answer to an older one, or for another item, is late.
-let lastStreamChange: {
-    playSessionId: string;
-    tracks: { AudioStreamIndex?: number; SubtitleStreamIndex?: number };
-} | null = null;
-
 /**
  * setSubtitleStreamIndex
  * @param state - playback state.
@@ -501,8 +506,6 @@ export function setSubtitleStreamIndex(
     index: number
 ): void {
     console.log(`setSubtitleStreamIndex. index: ${index}`);
-
-    let positionTicks;
 
     // FIXME: Possible index error when MediaStreams is undefined.
     const currentSubtitleStream = state.mediaSource?.MediaStreams?.find(
@@ -519,16 +522,13 @@ export function setSubtitleStreamIndex(
     // And a stream on its way would undo a change made on this one.
     const needsStream =
         currentDeliveryMethod == 'Encode' ||
-        lastStreamChange?.playSessionId === state.playSessionId;
+        isStreamChangePending(state.playSessionId);
 
     if (index == -1 || index == null) {
         // Need to change the stream to turn off the subs
         if (needsStream) {
             console.log('setSubtitleStreamIndex video url change required');
-            positionTicks = getCurrentPositionTicks(state);
-            changeStream(state, positionTicks, {
-                SubtitleStreamIndex: -1
-            });
+            changeStream(state, { subtitleStreamIndex: -1 });
         } else {
             state.subtitleStreamIndex = -1;
             setTextTrack(null);
@@ -570,10 +570,7 @@ export function setSubtitleStreamIndex(
         return;
     } else {
         console.log('setSubtitleStreamIndex video url change required');
-        positionTicks = getCurrentPositionTicks(state);
-        changeStream(state, positionTicks, {
-            SubtitleStreamIndex: index
-        });
+        changeStream(state, { subtitleStreamIndex: index });
     }
 }
 
@@ -587,11 +584,7 @@ export function setAudioStreamIndex(
     state: PlaybackState,
     index: number
 ): Promise<void> {
-    const positionTicks = getCurrentPositionTicks(state);
-
-    return changeStream(state, positionTicks, {
-        AudioStreamIndex: index
-    });
+    return changeStream(state, { audioStreamIndex: index });
 }
 
 /**
@@ -600,43 +593,33 @@ export function setAudioStreamIndex(
  * @param ticks - ticks
  * @returns promise
  */
-export function seek(state: PlaybackState, ticks: number): Promise<void> {
-    return changeStream(state, ticks);
-}
-
-/**
- * changeStream
- * @param state - playback state.
- * @param ticks - ticks
- * @param params - params
- * @returns promise
- */
-export async function changeStream(
-    state: PlaybackState,
-    ticks: number,
-    params: any = undefined // eslint-disable-line @typescript-eslint/no-explicit-any
-): Promise<void> {
-    if (
-        window.playerManager.getMediaInformation()?.customData?.canClientSeek &&
-        params == null
-    ) {
+export async function seek(state: PlaybackState, ticks: number): Promise<void> {
+    if (window.playerManager.getMediaInformation()?.customData?.canClientSeek) {
         window.playerManager.seek(ticksToSeconds(ticks));
         reportPlaybackProgress(state, getReportingParams(state));
 
-        return Promise.resolve();
+        return;
     }
 
-    const { playSessionId } = state;
-    // It takes the place of a change still on its way, whose tracks it keeps.
-    const tracks = {
-        ...(lastStreamChange?.playSessionId === playSessionId
-            ? lastStreamChange.tracks
-            : {}),
-        ...params
-    };
-    const change = { playSessionId, tracks };
-    const isCurrent = (): boolean =>
-        lastStreamChange === change && state.playSessionId === playSessionId;
+    return changeStream(state, { positionTicks: ticks });
+}
+
+/**
+ * Ask the server for another stream of the media that plays. Until it loads
+ * the media plays on as if nothing was asked: its reports, its end and a stop
+ * are its own, and there is nothing to undo when the server refuses.
+ * @param state - playback state.
+ * @param asked - what changes
+ * @returns once the stream loads, or will not
+ */
+export async function changeStream(
+    state: PlaybackState,
+    asked: Omit<StreamChange, 'playSessionId'>
+): Promise<void> {
+    const change = replaceStreamChange({
+        ...asked,
+        playSessionId: state.playSessionId
+    });
 
     // TODO Could be useful for garbage collection.
     //      It needs to predict if the server side transcode needs
@@ -650,40 +633,30 @@ export async function changeStream(
     //    await stopActiveEncodings($scope.playSessionId);
     //}
 
-    state.isChangingStream = true;
-    lastStreamChange = change;
-
     try {
         await PlaybackManager.playItemInternal(
             // @ts-expect-error is possible here
             state.item,
             {
                 audioStreamIndex:
-                    tracks.AudioStreamIndex ?? state.audioStreamIndex,
+                    change.audioStreamIndex ?? state.audioStreamIndex,
                 liveStreamId: state.liveStreamId,
                 mediaSourceId: state.mediaSourceId,
-                startPositionTicks: ticks,
+                startPositionTicks:
+                    change.positionTicks ?? getCurrentPositionTicks(state),
                 subtitleStreamIndex:
-                    tracks.SubtitleStreamIndex ?? state.subtitleStreamIndex
+                    change.subtitleStreamIndex ?? state.subtitleStreamIndex
             },
-            isCurrent
+            change
         );
     } catch (error) {
         console.error('changeStream failed', error);
 
-        if (isCurrent()) {
+        if (isStreamChangeWanted(change, state.playSessionId)) {
             broadcastConnectionErrorMessage();
         }
     } finally {
-        // Nothing was loaded, so the media plays on: its reports resume, and
-        // its end moves the queue on. A load brings a new play session.
-        if (isCurrent()) {
-            state.isChangingStream = false;
-        }
-
-        if (lastStreamChange === change) {
-            lastStreamChange = null;
-        }
+        dropStreamChange(change);
     }
 }
 
@@ -954,7 +927,11 @@ export function setTextTrack(index: number | null): void {
 
         const subtitleTrack = textTracksManager.getTrackById(index);
 
-        if (subtitleTrack?.trackId !== undefined) {
+        // None or a burnt one: the framework turns the text track of the
+        // stream before on again, by its language.
+        if (subtitleTrack?.trackId === undefined) {
+            textTracksManager.setActiveByIds(null);
+        } else {
             textTracksManager.setActiveByIds([subtitleTrack.trackId]);
 
             const subtitleAppearance = window.subtitleAppearance;

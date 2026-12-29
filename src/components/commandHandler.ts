@@ -215,7 +215,7 @@ export abstract class CommandHandler {
     }
 
     static StopHandler(): void {
-        this.playerManager.stop();
+        PlaybackManager.stop();
     }
 
     static PlayPauseHandler(): void {

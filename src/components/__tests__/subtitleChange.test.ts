@@ -5,9 +5,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import {
     onEnded,
     onMediaElementPause,
+    onMediaFinished,
+    seek,
     setAudioStreamIndex,
     setSubtitleStreamIndex
 } from '../maincontroller';
+import { CommandHandler } from '../commandHandler';
 import { JellyfinApi } from '../jellyfinApi';
 import { PlaybackManager } from '../playbackManager';
 
@@ -69,11 +72,19 @@ const mocks = vi.hoisted(() => {
         activeTracks: [] as (number[] | null)[],
         media: undefined as
             | {
-                  customData?: { subtitleStreamIndex?: number | null };
+                  customData?: {
+                      canClientSeek?: boolean;
+                      startPositionTicks?: number;
+                      subtitleStreamIndex?: number | null;
+                  };
                   tracks?: Track[];
               }
             | undefined,
-        onLoadComplete: (): void => undefined
+        onLoadComplete: (): void => undefined,
+        // A message on the media channel, as it arrives.
+        onMediaMessage: undefined as
+            ((event: { data: object }) => void) | undefined,
+        seconds: 60
     };
 
     const playerManager = stubWith({
@@ -82,7 +93,7 @@ const mocks = vi.hoisted(() => {
                 player.onLoadComplete = listener;
             }
         },
-        getCurrentTimeSec: (): number => 60,
+        getCurrentTimeSec: (): number => player.seconds,
         getMediaInformation: (): unknown => player.media,
         getTextTracksManager: (): object => ({
             getTrackById: (id: number): Track | undefined =>
@@ -95,6 +106,9 @@ const mocks = vi.hoisted(() => {
             player.media = request.media;
 
             return Promise.resolve();
+        },
+        seek: (seconds: number): void => {
+            player.seconds = seconds;
         }
     });
 
@@ -116,6 +130,14 @@ const mocks = vi.hoisted(() => {
 
     global.window = stubWith({
         castReceiverContext: stubWith({
+            addCustomMessageListener: (
+                namespace: string,
+                listener: typeof player.onMediaMessage
+            ): void => {
+                if (namespace === 'urn:x-cast:com.google.cast.media') {
+                    player.onMediaMessage = listener;
+                }
+            },
             getPlayerManager: (): unknown => playerManager,
             sendCustomMessage
         }),
@@ -131,6 +153,7 @@ const mocks = vi.hoisted(() => {
         openLiveStream: vi.fn(),
         player,
         reportPlaybackProgress: vi.fn(() => Promise.resolve()),
+        reportPlaybackStopped: vi.fn(() => Promise.resolve()),
         sendCustomMessage,
         stub,
         stubWith
@@ -148,7 +171,8 @@ vi.mock('@jellyfin/sdk/lib/utils/api', () => ({
     }),
     getPlaystateApi: (): unknown =>
         mocks.stubWith({
-            reportPlaybackProgress: mocks.reportPlaybackProgress
+            reportPlaybackProgress: mocks.reportPlaybackProgress,
+            reportPlaybackStopped: mocks.reportPlaybackStopped
         }),
     getSessionApi: (): unknown => mocks.stub,
     getTvShowsApi: (): unknown => mocks.stub,
@@ -220,7 +244,6 @@ async function playWith(
     );
     mocks.player.onLoadComplete();
     PlaybackManager.playbackState.hasPlayed = true;
-    PlaybackManager.playbackState.isChangingStream = false;
     mocks.player.activeTracks = [];
     mocks.getPostedPlaybackInfo.mockClear();
 }
@@ -257,6 +280,7 @@ function answersHandled(): Promise<void> {
 
 beforeEach(() => {
     mocks.getPostedPlaybackInfo.mockReset().mockImplementation(playbackInfo);
+    mocks.player.seconds = 60;
     JellyfinApi.setServerInfo('accessToken', 'serverAddress');
 });
 
@@ -264,9 +288,10 @@ describe('a subtitle picked while another plays', () => {
     // A burnt subtitle is part of the picture: only another stream removes it.
     test.each([
         ['a text one, over a burnt one', BURNT, TEXT, [[TEXT]]],
-        ['a burnt one, over another burnt one', BURNT, OTHER_BURNT, []],
-        ['a burnt one, over a text one', TEXT, BURNT, []],
-        ['none, over a burnt one', BURNT, OFF, []]
+        // The framework turns on again the text track that was: off with it.
+        ['a burnt one, over another burnt one', BURNT, OTHER_BURNT, [null]],
+        ['a burnt one, over a text one', TEXT, BURNT, [null]],
+        ['none, over a burnt one', BURNT, OFF, [null]]
     ])(
         'reloads the stream for %s',
         async (_case, playing, picked, activeTracks) => {
@@ -393,7 +418,7 @@ describe('a change of stream the server refuses', () => {
 
             mocks.getPostedPlaybackInfo.mockImplementationOnce(answer);
             setSubtitleStreamIndex(state, TEXT);
-            await vi.waitFor(() => expect(state.isChangingStream).toBe(false));
+            await answersHandled();
 
             // The subtitle still in the picture.
             expect(state.subtitleStreamIndex).toBe(BURNT);
@@ -447,12 +472,10 @@ describe('a change of stream the server refuses', () => {
         await answersHandled();
         first.refuse();
         await answersHandled();
-        expect(state.isChangingStream).toBe(true);
+        expect(state.subtitleStreamIndex).toBe(BURNT);
 
-        // Until the player finishes the media the new stream replaces.
         last.answer();
         await answersHandled();
-        expect(state.isChangingStream).toBe(true);
         expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
     });
 
@@ -598,5 +621,258 @@ describe('a track picked while the stream of another is on its way', () => {
             SubtitleStreamIndex: OTHER_TEXT
         });
         expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
+    });
+});
+
+describe('what happens while the server is asked for a stream', () => {
+    beforeEach(async () => {
+        mocks.getItem.mockImplementation(({ itemId }: { itemId: string }) =>
+            Promise.resolve({ data: { Id: itemId, MediaType: 'Video' } })
+        );
+        await PlaybackManager.playFromOptions({
+            items: [{ Id: 'itemId' }, { Id: 'next' }]
+        });
+        await playWith(BURNT);
+        mocks.getItem.mockClear();
+        mocks.reportPlaybackProgress.mockClear();
+        mocks.reportPlaybackStopped.mockClear();
+    });
+
+    test('is reported: the media still plays', async () => {
+        holdRequest();
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        onMediaElementPause();
+
+        expect(mocks.reportPlaybackProgress).toHaveBeenCalledTimes(1);
+    });
+
+    // The player finishes the media on its own time, after the command.
+    test.each([
+        ['the command', (): void => CommandHandler.StopHandler()],
+        [
+            'the media channel',
+            (): void =>
+                mocks.player.onMediaMessage?.({ data: { type: 'STOP' } })
+        ]
+    ])('a stop by %s is a stop, reported', async (_case, stop) => {
+        const state = PlaybackManager.playbackState;
+        const { playSessionId } = state;
+        const { media } = mocks.player;
+        const request = holdRequest();
+
+        setSubtitleStreamIndex(state, TEXT);
+        await answersHandled();
+        stop();
+        request.answer();
+        await answersHandled();
+        expect(mocks.player.media).toBe(media);
+
+        await onMediaFinished({
+            currentMediaTime: 60,
+            endedReason: 'STOPPED'
+        });
+        expect(mocks.reportPlaybackStopped).toHaveBeenCalledWith({
+            playbackStopInfo: expect.objectContaining({
+                ItemId: 'itemId',
+                PlaySessionId: playSessionId
+            })
+        });
+    });
+
+    test.each([
+        ['refused', 'refuse' as const],
+        ['answered', 'answer' as const]
+    ])(
+        'the end of the media moves the queue on, the request %s later',
+        async (_case, outcome) => {
+            const state = PlaybackManager.playbackState;
+            const request = holdRequest();
+
+            setSubtitleStreamIndex(state, TEXT);
+            await answersHandled();
+            onEnded();
+            expect(mocks.getItem).toHaveBeenCalledWith({ itemId: 'next' });
+
+            await answersHandled();
+
+            const { media } = mocks.player;
+
+            request[outcome]();
+            await answersHandled();
+            expect(state.itemId).toBe('next');
+            expect(mocks.player.media).toBe(media);
+        }
+    );
+
+    test('an error of the media leaves it stopped', async () => {
+        const { media } = mocks.player;
+        const request = holdRequest();
+
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        await onMediaFinished({ currentMediaTime: 60, endedReason: 'ERROR' });
+        request.answer();
+        await answersHandled();
+
+        expect(mocks.reportPlaybackStopped).toHaveBeenCalledTimes(1);
+        expect(mocks.player.media).toBe(media);
+    });
+
+    test('the next item changes its text subtitle without a stream', async () => {
+        holdRequest();
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        await playWith(TEXT, 'next');
+        setSubtitleStreamIndex(PlaybackManager.playbackState, OTHER_TEXT);
+
+        expect(mocks.player.activeTracks).toStrictEqual([[OTHER_TEXT]]);
+        expect(mocks.getPostedPlaybackInfo).not.toHaveBeenCalled();
+    });
+
+    test('a live stream that fails to open after a stop is not told', async () => {
+        let fail = (): void => undefined;
+
+        mocks.openLiveStream.mockReturnValueOnce(
+            new Promise((_resolve, reject) => {
+                fail = (): void => reject(new Error('refused'));
+            })
+        );
+        mocks.getPostedPlaybackInfo.mockResolvedValueOnce({
+            data: {
+                MediaSources: [
+                    { RequiresOpening: true, SupportsDirectStream: true }
+                ],
+                PlaySessionId: `session-${++sessions}`
+            }
+        });
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        CommandHandler.StopHandler();
+        mocks.sendCustomMessage.mockClear();
+        fail();
+        await answersHandled();
+
+        expect(mocks.sendCustomMessage).not.toHaveBeenCalled();
+    });
+
+    test('another item asked for is the only one to load', async () => {
+        const { media } = mocks.player;
+        const request = holdRequest();
+
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        // Its details have not come when the late answer does.
+        mocks.getItem.mockReturnValueOnce(new Promise(() => undefined));
+        CommandHandler.nextTrackHandler();
+        request.answer();
+        await answersHandled();
+
+        expect(mocks.player.media).toBe(media);
+    });
+
+    test('the new stream starts where the media is by then', async () => {
+        const state = PlaybackManager.playbackState;
+        const request = holdRequest();
+
+        setSubtitleStreamIndex(state, TEXT);
+        await answersHandled();
+        void seek(state, 9000000000);
+        request.answer();
+        await answersHandled();
+
+        expect(mocks.player.media?.customData).toMatchObject({
+            startPositionTicks: 9000000000,
+            subtitleStreamIndex: TEXT
+        });
+        expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(1);
+    });
+
+    // A progressive transcode: the server starts it at the position asked for.
+    test('a stream the server starts keeps the position it was asked for', async () => {
+        const state = PlaybackManager.playbackState;
+
+        mocks.getPostedPlaybackInfo.mockResolvedValueOnce({
+            data: {
+                MediaSources: [
+                    {
+                        SupportsTranscoding: true,
+                        TranscodingContainer: 'webm',
+                        TranscodingUrl: '/stream.webm'
+                    }
+                ],
+                PlaySessionId: `session-${++sessions}`
+            }
+        });
+        setSubtitleStreamIndex(state, TEXT);
+        mocks.player.seconds = 63;
+        await answersHandled();
+
+        expect(mocks.player.media?.customData).toMatchObject({
+            canClientSeek: false,
+            startPositionTicks: 600000000
+        });
+    });
+
+    test('a seek only the server can do keeps its position when a track follows', async () => {
+        const state = PlaybackManager.playbackState;
+
+        if (mocks.player.media?.customData) {
+            mocks.player.media.customData.canClientSeek = false;
+        }
+
+        void seek(state, 9000000000);
+        setSubtitleStreamIndex(state, TEXT);
+        await answersHandled();
+
+        expect(
+            mocks.getPostedPlaybackInfo.mock.lastCall?.[0].playbackInfoDto
+        ).toMatchObject({
+            StartTimeTicks: 9000000000,
+            SubtitleStreamIndex: TEXT
+        });
+        expect(mocks.player.media?.customData?.startPositionTicks).toBe(
+            9000000000
+        );
+    });
+});
+
+describe('what happens while the new stream loads', () => {
+    beforeEach(async () => {
+        await playWith(BURNT);
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        mocks.reportPlaybackProgress.mockClear();
+    });
+
+    test.each([
+        ['a text subtitle', OTHER_TEXT, [OTHER_TEXT]],
+        ['no subtitle', OFF, null]
+    ])(
+        '%s picked then is the one that shows',
+        async (_case, picked, activeTracks) => {
+            setSubtitleStreamIndex(PlaybackManager.playbackState, picked);
+            mocks.player.onLoadComplete();
+
+            expect(mocks.player.activeTracks.slice(-1)).toStrictEqual([
+                activeTracks
+            ]);
+            expect(PlaybackManager.playbackState.subtitleStreamIndex).toBe(
+                picked
+            );
+        }
+    );
+
+    test('the events of the media replaced are not reported for the new one', () => {
+        onMediaElementPause();
+        expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
+    });
+
+    // The player finishes no media for a load it had barely begun.
+    test('the reports resume once it has loaded, with no media finished', () => {
+        mocks.player.onLoadComplete();
+        onMediaElementPause();
+
+        expect(mocks.reportPlaybackProgress).toHaveBeenCalledTimes(1);
     });
 });
