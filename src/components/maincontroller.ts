@@ -537,9 +537,10 @@ export function setSubtitleStreamIndex(
         `setSubtitleStreamIndex DeliveryMethod:${subtitleStream.DeliveryMethod}`
     );
 
+    // A burnt subtitle is part of the picture: only another stream removes it.
     if (
-        subtitleStream.DeliveryMethod == 'External' ||
-        currentDeliveryMethod == 'Encode'
+        subtitleStream.DeliveryMethod == 'External' &&
+        currentDeliveryMethod != 'Encode'
     ) {
         let textStreamUrl;
 
