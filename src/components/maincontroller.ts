@@ -595,6 +595,9 @@ export function seek(state: PlaybackState, ticks: number): Promise<void> {
     return changeStream(state, ticks);
 }
 
+// The changes of stream whose request the server has not answered yet.
+let pendingStreamChanges = 0;
+
 /**
  * changeStream
  * @param state - playback state.
@@ -631,17 +634,36 @@ export async function changeStream(
     //    await stopActiveEncodings($scope.playSessionId);
     //}
 
-    state.isChangingStream = true;
+    const { playSessionId } = state;
 
-    // @ts-expect-error is possible here
-    return await PlaybackManager.playItemInternal(state.item, {
-        audioStreamIndex: params.AudioStreamIndex ?? state.audioStreamIndex,
-        liveStreamId: state.liveStreamId,
-        mediaSourceId: state.mediaSourceId,
-        startPositionTicks: ticks,
-        subtitleStreamIndex:
-            params.SubtitleStreamIndex ?? state.subtitleStreamIndex
-    });
+    state.isChangingStream = true;
+    pendingStreamChanges++;
+
+    try {
+        // @ts-expect-error is possible here
+        await PlaybackManager.playItemInternal(state.item, {
+            audioStreamIndex: params.AudioStreamIndex ?? state.audioStreamIndex,
+            liveStreamId: state.liveStreamId,
+            mediaSourceId: state.mediaSourceId,
+            startPositionTicks: ticks,
+            subtitleStreamIndex:
+                params.SubtitleStreamIndex ?? state.subtitleStreamIndex
+        });
+    } catch (error) {
+        console.error('changeStream failed', error);
+        broadcastConnectionErrorMessage();
+    } finally {
+        pendingStreamChanges--;
+
+        // Nothing was loaded, so the media plays on: its reports resume, and
+        // its end moves the queue on. A load brings a new play session.
+        if (
+            pendingStreamChanges === 0 &&
+            state.playSessionId === playSessionId
+        ) {
+            state.isChangingStream = false;
+        }
+    }
 }
 
 // Create a message handler for the custome namespace channel
