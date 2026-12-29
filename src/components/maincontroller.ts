@@ -277,8 +277,11 @@ export async function onMediaFinished(
         return;
     }
 
-    // The media is over: a change still waiting has nothing left to change.
-    dropStreamChange();
+    // The media is over: a change of it still waiting has nothing left to
+    // change. The next item may have loaded and wait for its own.
+    if (isStreamChangePending(playbackState.playSessionId)) {
+        dropStreamChange();
+    }
 
     // Its stop was reported as it arrived, during the load. The load went on
     // requesting its stream after that, and the server may have started a

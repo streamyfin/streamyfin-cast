@@ -679,6 +679,29 @@ describe('what happens while the server is asked for a stream', () => {
         expect(mocks.reportPlaybackProgress).toHaveBeenCalledTimes(1);
     });
 
+    // MEDIA_FINISHED may come once the next item has loaded.
+    test('goes on when the item before finishes late', async () => {
+        onEnded();
+        await answersHandled();
+        await playWith(BURNT, 'next');
+
+        const request = holdRequest();
+
+        setSubtitleStreamIndex(PlaybackManager.playbackState, TEXT);
+        await answersHandled();
+        await onMediaFinished({
+            currentMediaTime: 60,
+            endedReason: 'END_OF_STREAM'
+        });
+        request.answer();
+        await answersHandled();
+
+        expect(PlaybackManager.playbackState).toMatchObject({
+            itemId: 'next',
+            subtitleStreamIndex: TEXT
+        });
+    });
+
     // The player finishes the media on its own time, after the command.
     test.each([
         ['the command', (): void => CommandHandler.StopHandler()],
