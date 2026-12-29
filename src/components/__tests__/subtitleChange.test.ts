@@ -67,7 +67,12 @@ const mocks = vi.hoisted(() => {
     // What the player holds, and what the receiver asked of it.
     const player = {
         activeTracks: [] as (number[] | null)[],
-        media: undefined as { tracks?: Track[] } | undefined,
+        media: undefined as
+            | {
+                  customData?: { subtitleStreamIndex?: number | null };
+                  tracks?: Track[];
+              }
+            | undefined,
         onLoadComplete: (): void => undefined
     };
 
@@ -106,7 +111,14 @@ const mocks = vi.hoisted(() => {
             })
         })
     };
+
+    const sendCustomMessage = vi.fn();
+
     global.window = stubWith({
+        castReceiverContext: stubWith({
+            getPlayerManager: (): unknown => playerManager,
+            sendCustomMessage
+        }),
         MaxBitrate: 8000000,
         playerManager,
         subtitleAppearance: undefined,
@@ -119,6 +131,7 @@ const mocks = vi.hoisted(() => {
         openLiveStream: vi.fn(),
         player,
         reportPlaybackProgress: vi.fn(() => Promise.resolve()),
+        sendCustomMessage,
         stub,
         stubWith
     };
@@ -193,12 +206,16 @@ function playbackInfo(request: { playbackInfoDto?: PlaybackInfoDto }): unknown {
 }
 
 /**
- * Load the item with a subtitle, and let the player finish the load.
+ * Load an item with a subtitle, and let the player finish the load.
  * @param subtitleStreamIndex - the subtitle
+ * @param itemId - the item
  */
-async function playWith(subtitleStreamIndex: number): Promise<void> {
+async function playWith(
+    subtitleStreamIndex: number,
+    itemId = 'itemId'
+): Promise<void> {
     await PlaybackManager.playItemInternal(
-        { Id: 'itemId', MediaType: 'Video' },
+        { Id: itemId, MediaType: 'Video' },
         { items: [], subtitleStreamIndex }
     );
     mocks.player.onLoadComplete();
@@ -208,8 +225,38 @@ async function playWith(subtitleStreamIndex: number): Promise<void> {
     mocks.getPostedPlaybackInfo.mockClear();
 }
 
+/**
+ * A request whose answer the test gives.
+ * @returns the ways to answer it
+ */
+function holdRequest(): { answer: () => void; refuse: () => void } {
+    const held = { answer: vi.fn(), refuse: vi.fn() };
+
+    mocks.getPostedPlaybackInfo.mockImplementationOnce(
+        (request) =>
+            new Promise((resolve, reject) => {
+                held.answer.mockImplementation(() =>
+                    resolve(playbackInfo(request))
+                );
+                held.refuse.mockImplementation(() =>
+                    reject(new Error('refused'))
+                );
+            })
+    );
+
+    return held;
+}
+
+/**
+ * Let the receiver go through the answers it got.
+ * @returns once it has
+ */
+function answersHandled(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve));
+}
+
 beforeEach(() => {
-    mocks.getPostedPlaybackInfo.mockImplementation(playbackInfo);
+    mocks.getPostedPlaybackInfo.mockReset().mockImplementation(playbackInfo);
     JellyfinApi.setServerInfo('accessToken', 'serverAddress');
 });
 
@@ -271,28 +318,6 @@ describe('a subtitle picked while another plays', () => {
 });
 
 describe('a change of stream the server refuses', () => {
-    /**
-     * A request whose answer the test gives.
-     * @returns the ways to answer it
-     */
-    function holdRequest(): { answer: () => void; refuse: () => void } {
-        const held = { answer: vi.fn(), refuse: vi.fn() };
-
-        mocks.getPostedPlaybackInfo.mockImplementationOnce(
-            (request) =>
-                new Promise((resolve, reject) => {
-                    held.answer.mockImplementation(() =>
-                        resolve(playbackInfo(request))
-                    );
-                    held.refuse.mockImplementation(() =>
-                        reject(new Error('refused'))
-                    );
-                })
-        );
-
-        return held;
-    }
-
     beforeEach(async () => {
         mocks.getItem.mockImplementation(({ itemId }: { itemId: string }) =>
             Promise.resolve({ data: { Id: itemId, MediaType: 'Video' } })
@@ -303,6 +328,8 @@ describe('a change of stream the server refuses', () => {
         await playWith(BURNT);
         mocks.getItem.mockClear();
         mocks.reportPlaybackProgress.mockClear();
+        mocks.sendCustomMessage.mockClear();
+        mocks.openLiveStream.mockReset();
     });
 
     /**
@@ -317,7 +344,17 @@ describe('a change of stream the server refuses', () => {
         expect(mocks.getItem).toHaveBeenCalledWith({ itemId: 'next' });
     }
 
-    test.each([
+    /**
+     * The failures the sender was told of.
+     * @returns their number
+     */
+    function failuresTold(): number {
+        return mocks.sendCustomMessage.mock.calls.filter(([, , message]) =>
+            ['connectionerror', 'playbackerror'].includes(message.type)
+        ).length;
+    }
+
+    const refusals: [string, () => unknown][] = [
         [
             'the request fails',
             (): unknown => Promise.reject(new Error('refused'))
@@ -347,16 +384,51 @@ describe('a change of stream the server refuses', () => {
                 });
             }
         ]
-    ])('leaves the media playing as it was when %s', async (_case, answer) => {
+    ];
+
+    test.each(refusals)(
+        'leaves the media playing as it was when %s',
+        async (_case, answer) => {
+            const state = PlaybackManager.playbackState;
+
+            mocks.getPostedPlaybackInfo.mockImplementationOnce(answer);
+            setSubtitleStreamIndex(state, TEXT);
+            await vi.waitFor(() => expect(state.isChangingStream).toBe(false));
+
+            // The subtitle still in the picture.
+            expect(state.subtitleStreamIndex).toBe(BURNT);
+            expect(failuresTold()).toBe(1);
+            expectPlaybackGoesOn();
+        }
+    );
+
+    test.each(refusals)(
+        'tells the sender nothing when another change took its place and %s',
+        async (_case, answer) => {
+            const state = PlaybackManager.playbackState;
+
+            mocks.getPostedPlaybackInfo.mockImplementationOnce(answer);
+            setSubtitleStreamIndex(state, TEXT);
+            setSubtitleStreamIndex(state, OTHER_TEXT);
+            await answersHandled();
+
+            expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
+            expect(failuresTold()).toBe(0);
+        }
+    );
+
+    test('is forgotten: a text subtitle changes without a stream again', async () => {
+        await playWith(TEXT);
+
         const state = PlaybackManager.playbackState;
 
-        mocks.getPostedPlaybackInfo.mockImplementationOnce(answer);
-        setSubtitleStreamIndex(state, TEXT);
-        await vi.waitFor(() => expect(state.isChangingStream).toBe(false));
+        mocks.getPostedPlaybackInfo.mockRejectedValueOnce(new Error('refused'));
+        setSubtitleStreamIndex(state, BURNT);
+        await answersHandled();
+        setSubtitleStreamIndex(state, OTHER_TEXT);
 
-        // The subtitle still in the picture.
-        expect(state.subtitleStreamIndex).toBe(BURNT);
-        expectPlaybackGoesOn();
+        expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
+        expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(1);
     });
 
     test('does the same for an audio track', async () => {
@@ -366,65 +438,165 @@ describe('a change of stream the server refuses', () => {
         expectPlaybackGoesOn();
     });
 
+    test('still waits for the last of two changes when the first is refused', async () => {
+        const state = PlaybackManager.playbackState;
+        const [first, last] = [holdRequest(), holdRequest()];
+
+        setSubtitleStreamIndex(state, TEXT);
+        setSubtitleStreamIndex(state, OTHER_TEXT);
+        await answersHandled();
+        first.refuse();
+        await answersHandled();
+        expect(state.isChangingStream).toBe(true);
+
+        // Until the player finishes the media the new stream replaces.
+        last.answer();
+        await answersHandled();
+        expect(state.isChangingStream).toBe(true);
+        expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
+    });
+
     test.each([
-        ['the first', 0],
-        ['the second', 1]
+        ['answered before it', true],
+        ['answered after it', false]
     ])(
-        'still waits for the other of two changes when %s is refused',
-        async (_case, refused) => {
+        'leaves the media playing as it was when the last of two is refused, the first %s',
+        async (_case, answeredBefore) => {
             const state = PlaybackManager.playbackState;
-            const requests = [holdRequest(), holdRequest()];
-            const changes = [
-                setAudioStreamIndex(state, 1),
-                setAudioStreamIndex(state, 2)
-            ];
+            const [first, last] = [holdRequest(), holdRequest()];
+            const answers = [first.answer, last.refuse];
 
-            await vi.waitFor(() =>
-                expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(2)
-            );
-            requests[refused].refuse();
-            await changes[refused];
-            expect(state.isChangingStream).toBe(true);
+            setSubtitleStreamIndex(state, TEXT);
+            setSubtitleStreamIndex(state, OTHER_TEXT);
+            await answersHandled();
 
-            // Until the player finishes the media the new stream replaces.
-            requests[1 - refused].answer();
-            await changes[1 - refused];
-            expect(state.isChangingStream).toBe(true);
+            for (const answer of answeredBefore ? answers : answers.reverse()) {
+                answer();
+                await answersHandled();
+            }
+
+            expect(state.subtitleStreamIndex).toBe(BURNT);
+            expectPlaybackGoesOn();
         }
     );
 
-    test('keeps waiting for a stream loaded while a second change was refused', async () => {
+    // The item before asked for a stream too, and its answer has not come.
+    test.each([
+        ['refused', 'refuse' as const],
+        ['answered', 'answer' as const]
+    ])(
+        'leaves the next item playing, the request of the item before %s later',
+        async (_case, outcome) => {
+            const state = PlaybackManager.playbackState;
+            const before = holdRequest();
+
+            setSubtitleStreamIndex(state, TEXT);
+            await answersHandled();
+            await playWith(OTHER_BURNT, 'next');
+
+            const refused = holdRequest();
+
+            setSubtitleStreamIndex(state, OTHER_TEXT);
+            await answersHandled();
+            refused.refuse();
+            await answersHandled();
+            expect(state.isChangingStream).toBe(false);
+
+            before[outcome]();
+            await answersHandled();
+            expect(state.itemId).toBe('next');
+            expect(state.subtitleStreamIndex).toBe(OTHER_BURNT);
+            expectPlaybackGoesOn();
+        }
+    );
+});
+
+describe('a track picked while the stream of another is on its way', () => {
+    test.each([
+        ['a text one, over a burnt one', BURNT, TEXT, OTHER_TEXT],
+        ['a burnt one, over a text one', TEXT, BURNT, OTHER_BURNT],
+        ['a text one, over a burnt one on its way', TEXT, BURNT, OTHER_TEXT],
+        ['none, over a burnt one on its way', TEXT, BURNT, OFF]
+    ])(
+        'is the subtitle that plays in the end, in either order of the answers: %s',
+        async (_case, playing, first, last) => {
+            for (const inOrder of [true, false]) {
+                await playWith(playing);
+
+                const state = PlaybackManager.playbackState;
+                const requests = [holdRequest(), holdRequest()];
+
+                setSubtitleStreamIndex(state, first);
+                setSubtitleStreamIndex(state, last);
+                await answersHandled();
+                expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(2);
+
+                for (const request of inOrder ? requests : requests.reverse()) {
+                    request.answer();
+                    await answersHandled();
+                }
+
+                expect(state.subtitleStreamIndex).toBe(last);
+                expect(
+                    mocks.player.media?.customData?.subtitleStreamIndex
+                ).toBe(last);
+            }
+        }
+    );
+
+    test('is not replaced by a live stream that opens after it', async () => {
+        await playWith(BURNT);
+
         const state = PlaybackManager.playbackState;
-        const first = holdRequest();
-        const second = holdRequest();
-        const changes = [
-            setAudioStreamIndex(state, 1),
-            setAudioStreamIndex(state, 2)
-        ];
+        let open = (): void => undefined;
 
-        await vi.waitFor(() =>
-            expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(2)
+        mocks.openLiveStream.mockReturnValueOnce(
+            new Promise((resolve) => {
+                open = (): void => resolve({ data: {} });
+            })
         );
-        first.answer();
-        await changes[0];
-        second.refuse();
-        await changes[1];
+        mocks.getPostedPlaybackInfo.mockResolvedValueOnce({
+            data: {
+                MediaSources: [
+                    {
+                        DefaultSubtitleStreamIndex: TEXT,
+                        RequiresOpening: true,
+                        SupportsDirectStream: true
+                    }
+                ],
+                PlaySessionId: `session-${++sessions}`
+            }
+        });
+        setSubtitleStreamIndex(state, TEXT);
+        await answersHandled();
+        expect(mocks.openLiveStream).toHaveBeenCalledTimes(1);
 
-        expect(state.isChangingStream).toBe(true);
+        const last = holdRequest();
+
+        setSubtitleStreamIndex(state, OTHER_TEXT);
+        await answersHandled();
+        last.answer();
+        open();
+        await answersHandled();
+
+        expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
     });
 
-    test('leaves the media playing as it was when two changes are refused', async () => {
-        const requests = [holdRequest(), holdRequest()];
-        const changes = [1, 2].map((index) =>
-            setAudioStreamIndex(PlaybackManager.playbackState, index)
-        );
+    test('keeps the audio track picked just before a subtitle', async () => {
+        await playWith(TEXT);
 
-        await vi.waitFor(() =>
-            expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(2)
-        );
-        requests.forEach((request) => request.refuse());
-        await Promise.all(changes);
+        const state = PlaybackManager.playbackState;
 
-        expectPlaybackGoesOn();
+        void setAudioStreamIndex(state, 2);
+        setSubtitleStreamIndex(state, OTHER_TEXT);
+        await answersHandled();
+
+        expect(
+            mocks.getPostedPlaybackInfo.mock.lastCall?.[0].playbackInfoDto
+        ).toMatchObject({
+            AudioStreamIndex: 2,
+            SubtitleStreamIndex: OTHER_TEXT
+        });
+        expect(state.subtitleStreamIndex).toBe(OTHER_TEXT);
     });
 });

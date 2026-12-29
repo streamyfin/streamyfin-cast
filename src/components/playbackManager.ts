@@ -280,10 +280,18 @@ export abstract class PlaybackManager {
         return await onStopPlayerBeforePlaybackDone(item, options, previous);
     }
 
-    // Would set private, but some refactorings need to happen first.
+    /**
+     * Ask the server for the stream of an item, and load it.
+     * Would set private, but some refactorings need to happen first.
+     * @param item - the item
+     * @param options - how to play it
+     * @param isCurrent - whether this stream is still the one wanted, once the server has answered
+     * @returns once it is loading, or refused
+     */
     static async playItemInternal(
         item: BaseItemDto,
-        options: PlayRequest
+        options: PlayRequest,
+        isCurrent: () => boolean = (): boolean => true
     ): Promise<void> {
         DocumentManager.setAppStatus(AppStatus.Loading);
 
@@ -304,8 +312,14 @@ export abstract class PlaybackManager {
             );
         } catch {
             // Stop here: the stream check below would add a NoCompatibleStream.
-            broadcastConnectionErrorMessage();
+            if (isCurrent()) {
+                broadcastConnectionErrorMessage();
+            }
 
+            return;
+        }
+
+        if (!isCurrent()) {
             return;
         }
 
@@ -341,7 +355,8 @@ export abstract class PlaybackManager {
             }
         }
 
-        if (playbackInfo.PlaySessionId) {
+        // Opening a live stream took time too.
+        if (playbackInfo.PlaySessionId && isCurrent()) {
             this.playMediaSource(
                 playbackInfo.PlaySessionId,
                 item,

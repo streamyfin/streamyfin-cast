@@ -484,6 +484,13 @@ export function reportEvent(
     );
 }
 
+// The last change of stream asked for, until the server has answered it. Only
+// this one may load: an answer to an older one, or for another item, is late.
+let lastStreamChange: {
+    playSessionId: string;
+    tracks: { AudioStreamIndex?: number; SubtitleStreamIndex?: number };
+} | null = null;
+
 /**
  * setSubtitleStreamIndex
  * @param state - playback state.
@@ -508,9 +515,15 @@ export function setSubtitleStreamIndex(
         ? currentSubtitleStream.DeliveryMethod
         : null;
 
+    // A burnt subtitle is part of the picture: only another stream removes it.
+    // And a stream on its way would undo a change made on this one.
+    const needsStream =
+        currentDeliveryMethod == 'Encode' ||
+        lastStreamChange?.playSessionId === state.playSessionId;
+
     if (index == -1 || index == null) {
         // Need to change the stream to turn off the subs
-        if (currentDeliveryMethod == 'Encode') {
+        if (needsStream) {
             console.log('setSubtitleStreamIndex video url change required');
             positionTicks = getCurrentPositionTicks(state);
             changeStream(state, positionTicks, {
@@ -540,11 +553,7 @@ export function setSubtitleStreamIndex(
         `setSubtitleStreamIndex DeliveryMethod:${subtitleStream.DeliveryMethod}`
     );
 
-    // A burnt subtitle is part of the picture: only another stream removes it.
-    if (
-        subtitleStream.DeliveryMethod == 'External' &&
-        currentDeliveryMethod != 'Encode'
-    ) {
+    if (subtitleStream.DeliveryMethod == 'External' && !needsStream) {
         let textStreamUrl;
 
         // Only IsExternalUrl carries an absolute url, see createStreamInfo
@@ -595,9 +604,6 @@ export function seek(state: PlaybackState, ticks: number): Promise<void> {
     return changeStream(state, ticks);
 }
 
-// The changes of stream whose request the server has not answered yet.
-let pendingStreamChanges = 0;
-
 /**
  * changeStream
  * @param state - playback state.
@@ -620,7 +626,17 @@ export async function changeStream(
         return Promise.resolve();
     }
 
-    params = params ?? {};
+    const { playSessionId } = state;
+    // It takes the place of a change still on its way, whose tracks it keeps.
+    const tracks = {
+        ...(lastStreamChange?.playSessionId === playSessionId
+            ? lastStreamChange.tracks
+            : {}),
+        ...params
+    };
+    const change = { playSessionId, tracks };
+    const isCurrent = (): boolean =>
+        lastStreamChange === change && state.playSessionId === playSessionId;
 
     // TODO Could be useful for garbage collection.
     //      It needs to predict if the server side transcode needs
@@ -634,34 +650,39 @@ export async function changeStream(
     //    await stopActiveEncodings($scope.playSessionId);
     //}
 
-    const { playSessionId } = state;
-
     state.isChangingStream = true;
-    pendingStreamChanges++;
+    lastStreamChange = change;
 
     try {
-        // @ts-expect-error is possible here
-        await PlaybackManager.playItemInternal(state.item, {
-            audioStreamIndex: params.AudioStreamIndex ?? state.audioStreamIndex,
-            liveStreamId: state.liveStreamId,
-            mediaSourceId: state.mediaSourceId,
-            startPositionTicks: ticks,
-            subtitleStreamIndex:
-                params.SubtitleStreamIndex ?? state.subtitleStreamIndex
-        });
+        await PlaybackManager.playItemInternal(
+            // @ts-expect-error is possible here
+            state.item,
+            {
+                audioStreamIndex:
+                    tracks.AudioStreamIndex ?? state.audioStreamIndex,
+                liveStreamId: state.liveStreamId,
+                mediaSourceId: state.mediaSourceId,
+                startPositionTicks: ticks,
+                subtitleStreamIndex:
+                    tracks.SubtitleStreamIndex ?? state.subtitleStreamIndex
+            },
+            isCurrent
+        );
     } catch (error) {
         console.error('changeStream failed', error);
-        broadcastConnectionErrorMessage();
-    } finally {
-        pendingStreamChanges--;
 
+        if (isCurrent()) {
+            broadcastConnectionErrorMessage();
+        }
+    } finally {
         // Nothing was loaded, so the media plays on: its reports resume, and
         // its end moves the queue on. A load brings a new play session.
-        if (
-            pendingStreamChanges === 0 &&
-            state.playSessionId === playSessionId
-        ) {
+        if (isCurrent()) {
             state.isChangingStream = false;
+        }
+
+        if (lastStreamChange === change) {
+            lastStreamChange = null;
         }
     }
 }
