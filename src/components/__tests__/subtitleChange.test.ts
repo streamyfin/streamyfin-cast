@@ -13,6 +13,7 @@ import {
 import { CommandHandler } from '../commandHandler';
 import { JellyfinApi } from '../jellyfinApi';
 import { PlaybackManager } from '../playbackManager';
+import { AppStatus } from '../../types/appStatus';
 
 const mocks = vi.hoisted(() => {
     /**
@@ -67,9 +68,15 @@ const mocks = vi.hoisted(() => {
         constructor(public trackId: number) {}
     }
 
+    // Every listener the receiver adds to the player, by event.
+    const listeners: Record<string, ((event: object) => void)[]> = {};
+
     // What the player holds, and what the receiver asked of it.
     const player = {
         activeTracks: [] as (number[] | null)[],
+        // An event of the player, for all its listeners.
+        emit: (type: string): void =>
+            listeners[type]?.forEach((listener) => listener({ type })),
         media: undefined as
             | {
                   customData?: {
@@ -80,7 +87,7 @@ const mocks = vi.hoisted(() => {
                   tracks?: Track[];
               }
             | undefined,
-        onLoadComplete: (): void => undefined,
+        onLoadComplete: (): void => player.emit('PLAYER_LOAD_COMPLETE'),
         // A message on the media channel, as it arrives.
         onMediaMessage: undefined as
             ((event: { data: object }) => void) | undefined,
@@ -88,9 +95,15 @@ const mocks = vi.hoisted(() => {
     };
 
     const playerManager = stubWith({
-        addEventListener: (type: unknown, listener: () => void): void => {
-            if (type === 'PLAYER_LOAD_COMPLETE') {
-                player.onLoadComplete = listener;
+        addEventListener: (
+            types: string | string[],
+            listener: (event: object) => void
+        ): void => {
+            for (const type of [types].flat()) {
+                // Not the category a debug build listens to.
+                if (typeof type === 'string') {
+                    (listeners[type] ??= []).push(listener);
+                }
             }
         },
         getCurrentTimeSec: (): number => player.seconds,
@@ -116,7 +129,11 @@ const mocks = vi.hoisted(() => {
     global.cast = {
         framework: stubWith({
             events: stubWith({
-                EventType: { PLAYER_LOAD_COMPLETE: 'PLAYER_LOAD_COMPLETE' }
+                // Each event goes by its name.
+                EventType: new Proxy(
+                    {},
+                    { get: (_target, key): unknown => key }
+                )
             }),
             messages: stubWith({
                 LoadRequestData: Message,
@@ -143,11 +160,13 @@ const mocks = vi.hoisted(() => {
         }),
         MaxBitrate: 8000000,
         playerManager,
+        repeatMode: 'RepeatNone',
         subtitleAppearance: undefined,
         volume: undefined
     }) as Window & typeof globalThis;
 
     return {
+        getAppStatus: vi.fn(),
         getItem: vi.fn(),
         getPostedPlaybackInfo: vi.fn(),
         openLiveStream: vi.fn(),
@@ -155,6 +174,7 @@ const mocks = vi.hoisted(() => {
         reportPlaybackProgress: vi.fn(() => Promise.resolve()),
         reportPlaybackStopped: vi.fn(() => Promise.resolve()),
         sendCustomMessage,
+        setAppStatus: vi.fn(),
         stub,
         stubWith
     };
@@ -180,7 +200,12 @@ vi.mock('@jellyfin/sdk/lib/utils/api', () => ({
     getUserLibraryApi: (): unknown => ({ getItem: mocks.getItem })
 }));
 // It reads the page's document at import.
-vi.mock('../documentManager', () => ({ DocumentManager: mocks.stub }));
+vi.mock('../documentManager', () => ({
+    DocumentManager: mocks.stubWith({
+        getAppStatus: mocks.getAppStatus,
+        setAppStatus: mocks.setAppStatus
+    })
+}));
 vi.mock('../deviceprofileBuilder', () => ({
     getDeviceProfile: (): object => ({})
 }));
@@ -863,16 +888,55 @@ describe('what happens while the new stream loads', () => {
         }
     );
 
-    test('the events of the media replaced are not reported for the new one', () => {
-        onMediaElementPause();
-        expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
+    test.each(['PAUSE', 'PLAY'])(
+        'a %s of the media replaced is not reported for the new one',
+        (type) => {
+            mocks.player.emit(type);
+
+            expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
+        }
+    );
+
+    // Only its report is held back.
+    test('a PLAY still shows the player', async () => {
+        mocks.getAppStatus.mockReturnValueOnce(AppStatus.Backdrop);
+        mocks.player.emit('PLAY');
+
+        await vi.waitFor(() =>
+            expect(mocks.setAppStatus).toHaveBeenLastCalledWith(
+                AppStatus.PlayingWithControls
+            )
+        );
     });
 
     // The player finishes no media for a load it had barely begun.
-    test('the reports resume once it has loaded, with no media finished', () => {
-        mocks.player.onLoadComplete();
-        onMediaElementPause();
+    test.each(['PAUSE', 'PLAY'])(
+        'a %s is reported once it has loaded, with no media finished',
+        (type) => {
+            mocks.player.onLoadComplete();
+            mocks.player.emit(type);
 
-        expect(mocks.reportPlaybackProgress).toHaveBeenCalledTimes(1);
+            expect(mocks.reportPlaybackProgress).toHaveBeenLastCalledWith({
+                playbackProgressInfo: expect.objectContaining({
+                    ItemId: 'itemId',
+                    PlaySessionId: `session-${sessions}`
+                })
+            });
+        }
+    );
+});
+
+describe('a media whose stream does not change', () => {
+    test.each(['PAUSE', 'PLAY'])('has its %s reported', async (type) => {
+        await playWith(TEXT);
+        mocks.reportPlaybackProgress.mockClear();
+        mocks.player.emit(type);
+
+        expect(mocks.reportPlaybackProgress).toHaveBeenLastCalledWith({
+            playbackProgressInfo: expect.objectContaining({
+                ItemId: 'itemId',
+                PlaySessionId: `session-${sessions}`
+            })
+        });
     });
 });

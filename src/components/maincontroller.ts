@@ -198,7 +198,13 @@ window.playerManager.addEventListener(
     (): void => {
         const playbackState = PlaybackManager.playbackState;
 
+        // Even during a change of stream: it puts the player on the screen.
         play(playbackState);
+
+        if (playbackState.isChangingStream) {
+            return;
+        }
+
         reportPlaybackProgress(
             playbackState,
             getReportingParams(playbackState)
@@ -210,6 +216,10 @@ window.playerManager.addEventListener(
     cast.framework.events.EventType.PAUSE,
     (): void => {
         const playbackState = PlaybackManager.playbackState;
+
+        if (playbackState.isChangingStream) {
+            return;
+        }
 
         reportPlaybackProgress(
             playbackState,
