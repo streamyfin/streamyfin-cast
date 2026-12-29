@@ -93,7 +93,10 @@ describe('a play session whose stop was reported', () => {
 
         await reportPlaybackStopped(state, { PlaySessionId: 'ended' });
         mocks.broadcast.mockClear();
-        await reportPlaybackProgress(state, { PlaySessionId: 'ended' });
+        await reportPlaybackProgress(state, {
+            ItemId: 'itemId',
+            PlaySessionId: 'ended'
+        });
 
         expect(mocks.reportPlaybackProgress).not.toHaveBeenCalled();
         expect(mocks.broadcast).toHaveBeenCalledTimes(1);
