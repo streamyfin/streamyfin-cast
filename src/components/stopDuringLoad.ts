@@ -1,4 +1,5 @@
 import type { PlaybackState } from './playbackManager';
+import { dropStreamChange } from './streamChange';
 
 const MEDIA_NAMESPACE = 'urn:x-cast:com.google.cast.media';
 
@@ -42,6 +43,14 @@ async function untilLoaded(
 }
 
 /**
+ * Whether the player loads a media.
+ * @returns true until the load is over
+ */
+export function isLoading(): boolean {
+    return loadingPlaySessionId !== '';
+}
+
+/**
  * Whether the stop of a play session was reported during its load. Nothing
  * else is reported for it then: a progress report would show it playing on
  * the server again, with no stop to follow.
@@ -74,6 +83,9 @@ export function installStopDuringLoad(
         if ((event.data as { type?: string } | undefined)?.type !== 'STOP') {
             return;
         }
+
+        // No stream asked for before the stop may start after it.
+        dropStreamChange();
 
         const state = getState();
 

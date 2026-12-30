@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 // First, as app.ts loads it: the modules import each other, and maincontroller
 // uses the PlaybackManager as it loads.
 import {
@@ -36,18 +36,25 @@ const mocks = vi.hoisted(() => {
 
     // Where the player is, and whether it seeks in the stream itself.
     const player = { canClientSeek: true, currentTimeSec: 0 };
+    const listeners: { listener: () => void; types: unknown }[] = [];
 
     const playerManager = new Proxy(
         {},
         {
             get: (_target, key): unknown => {
                 switch (key) {
+                    case 'addEventListener':
+                        return (types: unknown, listener: () => void): void => {
+                            listeners.push({ listener, types });
+                        };
                     case 'getCurrentTimeSec':
                         return (): number => player.currentTimeSec;
                     case 'getMediaInformation':
                         return (): object => ({
                             customData: { canClientSeek: player.canClientSeek }
                         });
+                    case 'getPlaybackRate':
+                        return (): number => 1;
                     case 'then':
                         return undefined;
                     default:
@@ -56,6 +63,15 @@ const mocks = vi.hoisted(() => {
             }
         }
     );
+
+    // The events of the player are their own names.
+    const events = {
+        category: stub,
+        EventType: new Proxy(
+            {},
+            { get: (_target, key): unknown => String(key) }
+        )
+    };
 
     // The receiver assigns its player manager to the window at import: the
     // one above stays in place.
@@ -66,7 +82,15 @@ const mocks = vi.hoisted(() => {
     };
 
     // @ts-expect-error cast is defined globally by the framework, replaced here.
-    global.cast = stub;
+    global.cast = {
+        framework: new Proxy(
+            {},
+            {
+                get: (_target, key): unknown =>
+                    key === 'events' ? events : stub
+            }
+        )
+    };
     global.window = new Proxy(
         {},
         {
@@ -82,6 +106,17 @@ const mocks = vi.hoisted(() => {
     ) as Window & typeof globalThis;
 
     return {
+        /**
+         * Fire an event of the player.
+         * @param type - its type
+         */
+        fire: (type: string): void => {
+            listeners
+                .filter(({ types }) => [types].flat().includes(type))
+                .forEach(({ listener }) => {
+                    listener();
+                });
+        },
         getPostedPlaybackInfo: vi.fn(),
         player,
         reportPlaybackStopped: vi.fn(),
@@ -99,6 +134,7 @@ vi.mock('@jellyfin/sdk/lib/utils/api', () => ({
         getPostedPlaybackInfo: mocks.getPostedPlaybackInfo
     }),
     getPlaystateApi: (): unknown => ({
+        reportPlaybackProgress: (): Promise<void> => Promise.resolve(),
         reportPlaybackStopped: mocks.reportPlaybackStopped
     }),
     getSessionApi: (): unknown => mocks.stub,
@@ -107,7 +143,15 @@ vi.mock('@jellyfin/sdk/lib/utils/api', () => ({
     getUserLibraryApi: (): unknown => mocks.stub
 }));
 // It reads the page's document at import.
-vi.mock('../documentManager', () => ({ DocumentManager: mocks.stub }));
+vi.mock('../documentManager', () => ({
+    DocumentManager: new Proxy(
+        {},
+        {
+            get: (_target, key): unknown =>
+                key === 'getAppStatus' ? (): string => '' : mocks.stub
+        }
+    )
+}));
 vi.mock('../deviceprofileBuilder', () => ({
     getDeviceProfile: (): object => ({})
 }));
@@ -196,6 +240,25 @@ describe('the position a track change restarts the stream at', () => {
 
         expect(sentStartTimeTicks()).toBe(wholeTicks);
     });
+});
+
+// On an Android TV, the browser counts the pause in its position for a while.
+test('a track change just after a pause restarts the stream at the pause', async () => {
+    playingState();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+        mocks.fire('PLAYER_LOADING');
+        vi.useRealTimers();
+    });
+
+    mocks.player.currentTimeSec = 60;
+    mocks.fire('PAUSE');
+    vi.advanceTimersByTime(4000);
+    mocks.fire('PLAY');
+    mocks.player.currentTimeSec = 64;
+    await setAudioStreamIndex(PlaybackManager.playbackState, 2);
+
+    expect(sentStartTimeTicks()).toBe(600000000);
 });
 
 describe('a seek on a stream the receiver cannot seek in', () => {

@@ -143,9 +143,11 @@ export async function reportPlaybackProgress(
         type: broadcastEventName
     });
 
-    // The sender still hears of it, but after its stop the server must not.
+    // The sender still hears of it, but after its stop the server must not. A
+    // report between two items names none, and the server refuses it.
     if (
         reportToServer === false ||
+        !reportingParams.ItemId ||
         wasStopReported(reportingParams.PlaySessionId)
     ) {
         return Promise.resolve();
