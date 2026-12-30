@@ -147,6 +147,10 @@ class FakePlayer {
         return this.rate;
     }
 
+    getPlayerState(): string {
+        return 'PLAYING';
+    }
+
     setMessageInterceptor(
         type: string,
         interceptor: (request: RateRequest) => RateRequest
@@ -260,6 +264,7 @@ beforeEach(() => {
             events: { EventType: { PLAYER_LOAD_COMPLETE: LOAD_COMPLETE } },
             messages: {
                 MessageType: { SET_PLAYBACK_RATE: 'SET_PLAYBACK_RATE' },
+                PlayerState: { IDLE: 'IDLE' },
                 SetPlaybackRateRequestData: class {
                     type = 'SET_PLAYBACK_RATE';
                     customData?: Record<string, unknown>;

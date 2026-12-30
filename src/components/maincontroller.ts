@@ -825,7 +825,8 @@ export async function onStopPlayerBeforePlaybackDone(
             return;
         }
 
-        PlaybackManager.playItemInternal(
+        // Until it loads, or will not: the item is starting all along.
+        await PlaybackManager.playItemInternal(
             response.data,
             previous
                 ? {

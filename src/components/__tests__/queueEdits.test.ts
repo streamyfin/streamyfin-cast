@@ -57,6 +57,7 @@ async function load(): Promise<{
     const { PlaybackManager } = await import('../playbackManager');
 
     PlaybackManager.setPlayerManager({
+        getPlayerState: (): string => 'PLAYING',
         stop: vi.fn()
     } as unknown as framework.PlayerManager);
 
