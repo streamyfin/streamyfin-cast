@@ -62,7 +62,9 @@ const mocks = vi.hoisted(() => {
         onMediaMessage: undefined as
             ((event: { data: object }) => void) | undefined,
         settleLoad: (): void => undefined,
-        state: 'IDLE'
+        state: 'IDLE',
+        // Its state once asked to load.
+        stateOnLoad: 'BUFFERING'
     };
 
     const playerManager = stubWith({
@@ -83,7 +85,7 @@ const mocks = vi.hoisted(() => {
         getPlayerState: (): string => player.state,
         load: (request: { media: object }): Promise<void> => {
             player.media = request.media;
-            player.state = 'BUFFERING';
+            player.state = player.stateOnLoad;
 
             return new Promise((resolve) => {
                 player.settleLoad = resolve;
@@ -238,9 +240,10 @@ async function playQueue(startIndex = 0): Promise<void> {
 /**
  * Hold the next answer of the server to a request.
  * @param request - the request
+ * @param refusal - the error it answers with, if any
  * @returns a function that lets the answer go
  */
-function hold(request: typeof mocks.getItem): () => void {
+function hold(request: typeof mocks.getItem, refusal?: Error): () => void {
     const answer = request.getMockImplementation();
     let release = (): void => undefined;
 
@@ -248,6 +251,10 @@ function hold(request: typeof mocks.getItem): () => void {
         await new Promise<void>((resolve) => {
             release = resolve;
         });
+
+        if (refusal) {
+            throw refusal;
+        }
 
         return answer?.(...args);
     });
@@ -270,6 +277,7 @@ function mediaEnds(): void {
 beforeEach(() => {
     vi.useFakeTimers();
     player.state = 'IDLE';
+    player.stateOnLoad = 'BUFFERING';
     player.media = undefined;
     PlaybackManager.resetPlaylist();
     mocks.getItem.mockReset().mockImplementation(({ itemId }) =>
@@ -402,6 +410,83 @@ describe('the waiting screen shows after', () => {
 
         expectWaitingScreen();
     });
+
+    test('a next song the server cannot give, once the stop is answered', async () => {
+        await playQueue();
+
+        const refuseItem = hold(mocks.getItem, new Error('Network Error'));
+
+        send('NextTrack');
+        await answersHandled();
+        expect(mocks.reportPlaybackStopped).toHaveBeenCalledTimes(1);
+        expect(mocks.screen).toBe(AppStatus.Audio);
+
+        refuseItem();
+        await answersHandled();
+
+        expectWaitingScreen();
+        expect(PlaybackManager.getNextPlaybackItemInfo()?.item.Id).toBe(
+            'three'
+        );
+    });
+
+    test('a next song the server cannot give, before the stop is answered', async () => {
+        await playQueue();
+        mocks.getItem.mockRejectedValueOnce(new Error('Network Error'));
+
+        const answerStop = hold(mocks.reportPlaybackStopped);
+
+        send('NextTrack');
+        await answersHandled();
+        expectWaitingScreen();
+
+        answerStop();
+        await answersHandled();
+        expectWaitingScreen();
+    });
+
+    test('the end of a song, when the server cannot give the next one', async () => {
+        await playQueue();
+        mocks.getItem.mockRejectedValueOnce(new Error('Network Error'));
+        mediaEnds();
+        await answersHandled();
+
+        expectWaitingScreen();
+        expect(PlaybackManager.getNextPlaybackItemInfo()?.item.Id).toBe(
+            'three'
+        );
+    });
+
+    // The item is known, its stream is not.
+    describe.each([
+        ['Next', (): void => send('NextTrack')],
+        ['the end of a song', mediaEnds]
+    ])('%s, when the next one', (_name, moveOn) => {
+        test.each([
+            [
+                'gets no answer for its stream',
+                (): Promise<object> =>
+                    Promise.reject(new Error('Network Error'))
+            ],
+            [
+                'is refused with an error code',
+                (): Promise<object> =>
+                    Promise.resolve({ data: { ErrorCode: 'NotAllowed' } })
+            ],
+            [
+                'has no compatible stream',
+                (): Promise<object> =>
+                    Promise.resolve({ data: { MediaSources: [] } })
+            ]
+        ])('%s', async (_failure, answer) => {
+            await playQueue();
+            mocks.getPostedPlaybackInfo.mockImplementationOnce(answer);
+            moveOn();
+            await answersHandled();
+
+            expectWaitingScreen();
+        });
+    });
 });
 
 describe('the waiting screen stays away', () => {
@@ -507,6 +592,76 @@ describe('the waiting screen stays away', () => {
         await answersHandled();
 
         expect(player.media).toMatchObject({ customData: { itemId: 'two' } });
+        expect(mocks.screen).toBe(AppStatus.Audio);
+        expect(mocks.startBackdropInterval).not.toHaveBeenCalled();
+    });
+
+    test('while the player, still idle, starts to load the next song', async () => {
+        await playQueue();
+        player.stateOnLoad = 'IDLE';
+        send('NextTrack');
+        await answersHandled();
+
+        expect(player.media).toMatchObject({ customData: { itemId: 'two' } });
+        expect(mocks.screen).toBe(AppStatus.Backdrop);
+        expect(mocks.startBackdropInterval).not.toHaveBeenCalled();
+    });
+
+    test('when the stream asked for the song that plays is refused', async () => {
+        await playQueue();
+        mocks.getPostedPlaybackInfo.mockRejectedValueOnce(
+            new Error('Network Error')
+        );
+        send('SetAudioStreamIndex', { index: 1 });
+        await answersHandled();
+
+        expect(mocks.getPostedPlaybackInfo).toHaveBeenCalledTimes(2);
+        expect(player.state).toBe('PLAYING');
+        expect(mocks.screen).not.toBe(AppStatus.Waiting);
+        expect(mocks.startBackdropInterval).not.toHaveBeenCalled();
+    });
+
+    test('when a song fails to start while another one starts', async () => {
+        await playQueue();
+
+        const refuseSecond = hold(mocks.getItem, new Error('Network Error'));
+
+        send('NextTrack');
+        await answersHandled();
+
+        const answerThird = hold(mocks.getItem);
+
+        send('NextTrack');
+        await answersHandled();
+        // The last song shows it until it loads.
+        mocks.screen = AppStatus.Audio;
+        mocks.startBackdropInterval.mockClear();
+
+        refuseSecond();
+        await answersHandled();
+        expect(mocks.screen).toBe(AppStatus.Audio);
+
+        answerThird();
+        await answersHandled();
+        await loadCompletes();
+
+        expect(player.media).toMatchObject({ customData: { itemId: 'three' } });
+        expect(mocks.screen).toBe(AppStatus.Audio);
+        expect(mocks.startBackdropInterval).not.toHaveBeenCalled();
+    });
+
+    test('when a song fails to start once another one plays', async () => {
+        await playQueue();
+
+        const refuseSecond = hold(mocks.getItem, new Error('Network Error'));
+
+        send('NextTrack');
+        await answersHandled();
+        await playQueue();
+
+        refuseSecond();
+        await answersHandled();
+
         expect(mocks.screen).toBe(AppStatus.Audio);
         expect(mocks.startBackdropInterval).not.toHaveBeenCalled();
     });

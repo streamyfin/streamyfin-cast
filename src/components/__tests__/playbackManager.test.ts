@@ -78,7 +78,11 @@ test('an item the queue moves to gets the state of the item before it', async ()
     vi.stubGlobal('window', {
         castReceiverContext: { sendCustomMessage: vi.fn() }
     });
+    vi.stubGlobal('cast', {
+        framework: { messages: { PlayerState: { IDLE: 'IDLE' } } }
+    });
     PlaybackManager.setPlayerManager({
+        getPlayerState: (): string => 'PLAYING',
         stop: vi.fn()
     } as unknown as framework.PlayerManager);
     await PlaybackManager.playFromOptions({

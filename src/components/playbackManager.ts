@@ -30,7 +30,7 @@ import {
 } from './maincontroller';
 import type { PreviousItem } from './queueItemOptions';
 import { applyQueueEdit, publishQueue, rejectQueueEdit } from './queueEdits';
-import { trackLoad } from './stopDuringLoad';
+import { isLoading, trackLoad } from './stopDuringLoad';
 import {
     dropStreamChange,
     isStreamChangeWanted,
@@ -293,6 +293,12 @@ export abstract class PlaybackManager {
             await onStopPlayerBeforePlaybackDone(item, options, previous);
         } finally {
             this.itemsStarting--;
+
+            // It failed to start, and nothing else starts, loads or plays: the
+            // stop of the media before it left the screen for it.
+            if (this.itemsStarting === 0 && this.isIdle() && !isLoading()) {
+                this.onStop();
+            }
         }
     }
 
