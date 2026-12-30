@@ -72,6 +72,9 @@ export abstract class PlaybackManager {
     // Counts changes of the items, for an edit to say which queue it was
     // computed on. A new index alone keeps it: an edit names its items.
     private static queueVersion = 0;
+    // The items asked to play that the player does not load yet: the media
+    // before them stops meanwhile.
+    private static itemsStarting = 0;
 
     static playbackState: PlaybackState = {
         audioStreamIndex: null,
@@ -275,15 +278,22 @@ export abstract class PlaybackManager {
         stopPlayer = false,
         previous?: PreviousItem
     ): Promise<void> {
-        if (stopPlayer) {
-            this.stop();
+        // Before the stop: the player may tell of it at once.
+        this.itemsStarting++;
+
+        try {
+            if (stopPlayer) {
+                this.stop();
+            }
+
+            const item = this.activePlaylist[this.activePlaylistIndex];
+
+            console.log(`Playing index ${this.activePlaylistIndex}`, item);
+
+            await onStopPlayerBeforePlaybackDone(item, options, previous);
+        } finally {
+            this.itemsStarting--;
         }
-
-        const item = this.activePlaylist[this.activePlaylistIndex];
-
-        console.log(`Playing index ${this.activePlaylistIndex}`, item);
-
-        return await onStopPlayerBeforePlaybackDone(item, options, previous);
     }
 
     /**
@@ -462,21 +472,25 @@ export abstract class PlaybackManager {
     }
 
     /**
-     * Called when media stops playing.
-     * TODO avoid doing this between tracks in a playlist
+     * Called when media stops playing. The receiver rests on its waiting
+     * screen, whatever is left in the queue, which is kept.
      */
     static onStop(): void {
-        if (this.getNextPlaybackItemInfo()) {
-            this.playbackState.playNextItemBool = true;
-        } else {
-            this.playbackState.playNextItemBool = false;
+        const hasNext = this.getNextPlaybackItemInfo() !== null;
 
-            DocumentManager.setAppStatus(AppStatus.Waiting);
+        this.playbackState.playNextItemBool = hasNext;
 
-            stopPingInterval();
-
-            DocumentManager.startBackdropInterval();
+        // Stopped for another item of the queue: no waiting screen between the
+        // two. The last item still shows it until it loads.
+        if (hasNext && this.itemsStarting > 0) {
+            return;
         }
+
+        DocumentManager.setAppStatus(AppStatus.Waiting);
+
+        stopPingInterval();
+
+        DocumentManager.startBackdropInterval();
     }
 
     /**
